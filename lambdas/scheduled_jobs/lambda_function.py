@@ -88,24 +88,31 @@ def run_reminders(cur, log, now=None, publisher=publish, hours=None, catchup=Non
     hours = hours or (ssm_int("reminder/first-hours"), ssm_int("reminder/second-hours"))
     catchup = catchup if catchup is not None else ssm_int("reminder/catchup-minutes")
     sent = 0
+    logger.info("Reminder run started: env=%s now=%s hours=%s catchup_minutes=%s", ENV, now.isoformat(), list(hours), catchup)
     for h in hours:
         upper, lower = now + timedelta(hours=h), now + timedelta(hours=h) - timedelta(minutes=catchup)
         cur.execute("SELECT appointment_id, patient_id, doctor_id, slot_start FROM appointments "
                     "WHERE status = 'CONFIRMED' AND slot_start > %s AND slot_start <= %s AND slot_start > %s",
                     (now, upper, lower))
-        for a in cur.fetchall():
+        due = cur.fetchall()
+        logger.info("Reminder window: hours_before=%s window=(%s, %s] appointments_due=%s", h, lower.isoformat(), upper.isoformat(), len(due))
+        for a in due:
             interval = f"REMINDER_{h}H"
             key = f"{a['appointment_id']}#{interval}"
             if not log.claim(key):
+                logger.info("Reminder skipped (already dispatched): key=%s", key)
                 continue
             try:
                 publisher({"appointment_id": int(a["appointment_id"]), "patient_id": int(a["patient_id"]),
                            "doctor_id": int(a["doctor_id"]), "slot_start": a["slot_start"].isoformat() + "Z",
                            "hours_before": h, "interval": interval})
             except Exception:
+                logger.exception("Reminder publish failed, dispatch claim released: key=%s", key)
                 log.release(key)
                 raise
+            logger.info("Reminder published: key=%s appointment_id=%s patient_id=%s doctor_id=%s", key, a["appointment_id"], a["patient_id"], a["doctor_id"])
             sent += 1
+    logger.info("Reminder run finished: env=%s sent=%s", ENV, sent)
     return sent
 
 
@@ -115,7 +122,9 @@ def run_no_show(conn, cur, now=None, grace=None):
     cur.execute("SELECT appointment_id, patient_id, fee FROM appointments WHERE status = 'CONFIRMED' AND slot_end < %s",
                 (now - timedelta(minutes=grace),))
     marked = 0
-    for a in cur.fetchall():
+    stale = cur.fetchall()
+    logger.info("No-show sweep started: env=%s grace_minutes=%s stale_confirmed=%s", ENV, grace, len(stale))
+    for a in stale:
         cur.execute("UPDATE appointments SET status = 'NO_SHOW', active_slot_id = NULL "
                     "WHERE appointment_id = %s AND status = 'CONFIRMED'", (a["appointment_id"],))
         if cur.rowcount == 1:
@@ -123,7 +132,11 @@ def run_no_show(conn, cur, now=None, grace=None):
                         "VALUES (%s, %s, %s, 0, 0, 'NO_SHOW', 'Patient did not attend')",
                         (a["appointment_id"], a["patient_id"], a["fee"]))
             marked += 1
+            logger.info("Appointment marked NO_SHOW: appointment_id=%s patient_id=%s", a["appointment_id"], a["patient_id"])
+        else:
+            logger.info("No-show skipped (status changed meanwhile): appointment_id=%s", a["appointment_id"])
     conn.commit()
+    logger.info("No-show sweep finished: env=%s marked=%s", ENV, marked)
     if marked:  # the table-wide rate can only change when something was marked, so skip the aggregate on empty runs
         cur.execute("SELECT SUM(status = 'NO_SHOW') AS ns, SUM(status IN ('NO_SHOW', 'COMPLETED')) AS done FROM appointments")
         row = cur.fetchone() or {}
@@ -134,6 +147,7 @@ def run_no_show(conn, cur, now=None, grace=None):
 
 def handler(event, context):
     action = (event or {}).get("action")
+    logger.info("Scheduled job invoked: env=%s action=%s", ENV, action)
     conn = dbconn(config())
     try:
         cur = conn.cursor()
@@ -141,9 +155,11 @@ def handler(event, context):
             return {"reminders_sent": run_reminders(cur, DispatchLog())}
         if action == "no_show":
             return {"no_show_marked": run_no_show(conn, cur)}
+        logger.error("Unknown scheduled job action: %r", action)
         raise ValueError(f"Unknown action {action!r}")
     finally:
         conn.close()
+        logger.info("Scheduled job finished: action=%s database connection closed", action)
 
 
 handler = logged(handler)

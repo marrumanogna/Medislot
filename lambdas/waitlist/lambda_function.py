@@ -345,14 +345,18 @@ class WaitlistEngine:
         """Offer ONE free seat to the first waiting patient. Returns the offer or None."""
         item = self.seats.get(slot_id)
         if not item or item.get("status") != "OPEN" or item["booked_count"] >= item["capacity"]:
+            logger.info("Promote skipped (no free seat or slot not open): slot_id=%s", slot_id)
             return None
+        logger.info("Promote started: slot_id=%s booked=%s capacity=%s", slot_id, item.get("booked_count"), item.get("capacity"))
         for entry in self.wl.waiting(slot_id):
             offer_id = f"{slot_id}-{uuid.uuid4().hex}"
             if not self.wl.claim(entry, offer_id):
+                logger.info("Waitlist entry already claimed, trying next: slot_id=%s patient_id=%s", slot_id, entry.get("patient_id"))
                 continue  # another consumer took this patient; try the next one
             try:
                 self.seats.hold(slot_id)
             except SeatUnavailable:
+                logger.warning("Seat gone before hold, entry reverted: slot_id=%s patient_id=%s", slot_id, entry.get("patient_id"))
                 self.wl.revert(entry)  # seat already gone: nobody is offered anything
                 return None
             try:
@@ -363,16 +367,19 @@ class WaitlistEngine:
                          "created_at": now.isoformat()}
                 self.offers.create(offer)
             except Exception:
+                logger.exception("Offer creation failed, releasing hold: slot_id=%s offer_id=%s", slot_id, offer_id)
                 try:
                     self.seats.free_hold(slot_id)
                 finally:
                     self.wl.revert(entry)
                 raise
             self.metrics.count("WaitlistPromotions", 1)
+            logger.info("Offer issued: slot_id=%s offer_id=%s patient_id=%s expires_at=%s", slot_id, offer_id, entry["patient_id"], expires)
             self.events.publish("WaitlistOfferIssued", {
                 "offer_id": offer_id, "slot_id": int(slot_id), "patient_id": int(entry["patient_id"]),
                 "expires_at": expires, "slot_start": item.get("start_at")})
             return offer
+        logger.info("Promote finished: nobody waiting on slot_id=%s", slot_id)
         return None
 
     def _free_and_pass_on(self, slot_id):
@@ -455,15 +462,20 @@ class WaitlistEngine:
         """Safe to run twice: only the run that wins LIVE->EXPIRED frees the seat."""
         now_epoch = int(self.clock().replace(tzinfo=timezone.utc).timestamp())
         expired = 0
-        for offer in self.offers.due(now_epoch):
+        due = self.offers.due(now_epoch)
+        logger.info("Expiry sweep started: now_epoch=%s offers_due=%s", now_epoch, len(due))
+        for offer in due:
             if not self.offers.transition(offer, "EXPIRED"):
+                logger.info("Offer already handled, skipped: offer_id=%s", offer.get("offer_id"))
                 continue
+            logger.info("Offer expired: offer_id=%s slot_id=%s patient_id=%s", offer.get("offer_id"), offer.get("slot_id"), offer.get("patient_id"))
             expired += 1
             self.metrics.count("OffersExpired", 1)
             self._drop_entry(offer)  # the patient who let the offer lapse leaves the queue
             self.events.publish("WaitlistOfferExpired", {
                 "offer_id": offer["offer_id"], "slot_id": int(offer["slot_id"]), "patient_id": int(offer["patient_id"])})
             self._free_and_pass_on(offer["slot_id"])
+        logger.info("Expiry sweep finished: expired=%s", expired)
         return expired
 
     # -- listing ------------------------------------------------------------ #
@@ -516,6 +528,7 @@ def route(event, repo, engine):
         raise ApiError(403, "WRONG_ROLE", "This area is for patients.")
     user_id = _int(ctx.get("userId"), "user id")  # acting user comes ONLY from the authorizer
     method, resource, path = event.get("httpMethod"), event.get("resource"), event.get("pathParameters") or {}
+    logger.info("Waitlist route: method=%s resource=%s user_id=%s path=%s env=%s", method, resource, user_id, path, ENV)
     if (method, resource) == ("POST", "/slots/{slot_id}/waitlist"):
         return engine.join(repo, user_id, _int(path.get("slot_id"), "slot_id"))
     if (method, resource) == ("DELETE", "/slots/{slot_id}/waitlist"):
@@ -529,10 +542,12 @@ def route(event, repo, engine):
 
 def handle_sqs(event, engine):
     failures = []
+    logger.info("SQS batch received: records=%s env=%s", len(event["Records"]), ENV)
     for rec in event["Records"]:
         try:
             msg = json.loads(rec["body"])
             detail = msg.get("detail") or {}
+            logger.info("SQS record: message_id=%s detail_type=%s slot_id=%s closed=%s", rec.get("messageId"), msg.get("detail-type"), detail.get("slot_id"), detail.get("closed"))
             if msg.get("detail-type") == "SlotSeatFreed":
                 engine.events.cid = detail.get("correlationId")
                 if detail.get("closed"):
@@ -542,6 +557,7 @@ def handle_sqs(event, engine):
         except Exception:
             logger.exception("Seat-freed handling failed")
             failures.append({"itemIdentifier": rec["messageId"]})
+    logger.info("SQS batch finished: failures=%s", len(failures))
     return {"batchItemFailures": failures}
 
 
@@ -550,17 +566,21 @@ def handler(event, context):
     if "Records" in event:
         return handle_sqs(event, engine)
     if event.get("action") == "expire_offers":
+        logger.info("Expiry sweeper invoked: env=%s", ENV)
         return {"expired": engine.expire_offers()}
     cid = correlation(event)
     engine.events.cid = cid
+    logger.info("Waitlist request started: correlation_id=%s method=%s resource=%s", cid, event.get("httpMethod"), event.get("resource"))
     conn = None
     try:
         if read_body(event) is None:
             raise ApiError(400, "BAD_JSON", "Request body must be valid JSON.")
         conn = dbconn(config())
         status, result = route(event, Repo(conn), engine)
+        logger.info("Waitlist request succeeded: correlation_id=%s status=%s", cid, status)
         return response(status, {**result, "correlationId": cid})
     except ApiError as exc:
+        logger.warning("Waitlist request rejected: correlation_id=%s status=%s code=%s message=%s", cid, exc.status, exc.code, exc.message)
         return response(exc.status, {"message": exc.message, "code": exc.code, "correlationId": cid})
     except Exception:
         logger.exception("Waitlist request failed (%s)", cid)

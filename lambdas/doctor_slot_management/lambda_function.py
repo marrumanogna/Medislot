@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -488,7 +489,9 @@ def handler(event, context):
         auth = event.get("requestContext", {}).get("authorizer", {})
         role = auth.get("role") or auth.get("userRole") or auth.get("user_role")
         doctor_id = auth.get("userId") or auth.get("user_id") or auth.get("doctor_id") or auth.get("principalId")
+        logger.info("Slot management request received: role=%s user_id=%s env=%s", role, doctor_id, os.environ.get("ENVIRONMENT"))
         if str(role or "").upper() != "DOCTOR":
+            logger.warning("Slot management denied: role=%s is not DOCTOR", role)
             raise APIError(403, "Only authenticated doctors can manage slots")
         try:
             doctor_id = int(doctor_id)
@@ -514,6 +517,7 @@ def handler(event, context):
         slot_id = (event.get("pathParameters") or {}).get("slot_id")
 
         action_name = str(payload.get("action", "create")).lower()
+        logger.info("Slot management route: doctor_id=%s method=%s action=%s slot_id=%s", doctor_id, method, action_name, slot_id)
         if method == "POST" and action_name in ("generate", "regenerate"):
             # Generate DRAFT slots for this doctor only (same logic as the nightly job).
             # "regenerate" first drops unpublished drafts so a changed availability pattern is picked up.
@@ -522,6 +526,7 @@ def handler(event, context):
             except (TypeError, ValueError):
                 raise APIError(400, "days_ahead must be a number")
             replaced, published, restored = 0, [], 0
+            logger.info("Slot generation started: doctor_id=%s action=%s days_ahead=%s", doctor_id, action_name, days)
             if action_name == "regenerate":
                 conn = dbconn(config())
                 with conn.cursor() as cur:
@@ -535,6 +540,7 @@ def handler(event, context):
                 {"days_ahead": days, "doctor_id": doctor_id, "fill_gaps": action_name == "regenerate"}, context
             )
             result_body = json.loads(out.get("body") or "{}")
+            logger.info("Slot materialiser returned: doctor_id=%s status=%s", doctor_id, out.get("statusCode", 200))
             if action_name == "regenerate":
                 if published and out.get("statusCode", 200) < 400:
                     conn = dbconn(config())
@@ -579,11 +585,14 @@ def handler(event, context):
                 raise APIError(405, "Method not allowed")
 
         conn.commit()
+        logger.info("Slot management succeeded: doctor_id=%s method=%s status=%s", doctor_id, method, status_code)
         return response(status_code, result)
 
     except APIError as exc:
+        logger.warning("Slot management rejected: status=%s message=%s", exc.status_code, exc.message)
         if conn is not None:
             conn.rollback()
+            logger.info("Transaction rolled back after rejected request")
         return response(exc.status_code, {"message": exc.message})
 
     except Exception:
