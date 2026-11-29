@@ -1,7 +1,6 @@
-
 /* Patient portal (Milestone 5: booking, cancellation and refunds on top of search).
  * Live endpoints: patient/profile, doctors, doctors/filters, doctors/{id}, doctors/{id}/slots.
- * Milestone 5: booking, cancellation and refunds; Milestone 6: PATCH appointments/{id} for reschedule saga.
+ * Milestone 5: POST appointments, GET appointments, POST appointments/{id}/cancel, GET patient/refunds.
  */
 (() => {
   const { api, toast, esc, $, errorMessage, time12, money, isoDateIn, addDays, prettyDate, withBusy, initials } = MS;
@@ -25,13 +24,11 @@
   const isOpen = (a) => ["CONFIRMED", "BOOKED"].includes(String(a.status || "CONFIRMED"));
   const isUpcoming = (a) => isOpen(a) && (!startOf(a) || new Date(startOf(a)).getTime() >= Date.now());
   const refundLine = (a) => (a.refund ? `<small class="muted">Refund: ${esc(money(a.refund.amount))} (${esc(a.refund.percent)}%)</small>` : "");
-  const apptCard = (a, showReschedule = false) => {
+  const apptCard = (a, full = false) => {
     const status = String(pick(a, "status") || "CONFIRMED");
     const cls = (status === "CONFIRMED" || status === "BOOKED") ? "badge-blue" : status === "COMPLETED" ? "badge-green" : status === "NO_SHOW" ? "badge-amber" : "badge-grey";
-    const actions = isUpcoming(a)
-      ? `${showReschedule ? `<button class="btn btn-primary btn-sm" type="button" data-reschedule="${esc(a.appointment_id)}">Reschedule</button>` : ""}<button class="btn btn-ghost btn-sm" type="button" data-cancel="${esc(a.appointment_id)}">Cancel</button>`
-      : "";
-    return `<div class="tl-row" style="grid-template-columns:1fr auto"><div class="tl-body"><strong>${esc(pick(a, "doctorName", "doctor_name") || "Appointment")}</strong><span>${esc(fmtWhen(startOf(a)))}${pick(a, "consultationType", "consultation_type") ? " · " + esc(pick(a, "consultationType", "consultation_type")) : ""}</span>${refundLine(a)}</div><span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="badge ${cls}">${esc(status.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()))}</span>${actions}</span></div>`;
+    return `<div class="tl-row" style="grid-template-columns:1fr auto"><div class="tl-body"><strong>${esc(pick(a, "doctorName", "doctor_name") || "Appointment")}</strong><span>${esc(fmtWhen(startOf(a)))}${pick(a, "consultationType", "consultation_type") ? " · " + esc(pick(a, "consultationType", "consultation_type")) : ""}</span></div><span style="display:flex;gap:8px;align-items:center"><span class="badge ${cls}">${esc(status.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()))}</span>${full && isUpcoming(a) ? `<button class="btn btn-ghost btn-sm" type="button" data-resched="${esc(a.appointment_id)}">Reschedule</button>` : ""}${isUpcoming(a) ? `<button class="btn btn-ghost btn-sm" type="button" data-cancel="${esc(a.appointment_id)}">Cancel</button>` : ""}</span></div>`
+      .replace("</span></div><span", "</span>" + refundLine(a) + "</div><span");
   };
 
   const pages = {};
@@ -53,215 +50,72 @@
 
   pages.appointments = async () => {
     const r = await api("GET", EP.appointments);
-    if (!r.ok) { $("#upcoming").innerHTML = problem(r); return; }
-
+    if (!r.ok) { $("#upcoming").innerHTML = problem(r); $("#history").innerHTML = ""; return; }
     const all = listOf(r.data);
+    const now = new Date().toISOString().slice(0, 16);
     const up = all.filter((a) => isUpcoming(a)).sort((a, b) => String(startOf(a)).localeCompare(String(startOf(b))));
     const past = all.filter((a) => !up.includes(a)).sort((a, b) => String(startOf(b)).localeCompare(String(startOf(a))));
-    $("#upcoming").innerHTML = up.length
-      ? `<div class="timeline">${up.map((a) => apptCard(a, true)).join("")}</div>`
-      : empty(ICON_CAL, "No upcoming appointments", "Book a time with a doctor and it will show up here.", '<a class="btn btn-primary btn-sm" href="/patient/doctors">Find a doctor</a>');
-
-    // Recreate the dialog on each appointment-list render so its handlers use the latest data.
-    document.getElementById("reschedule-dialog")?.remove();
-    document.body.insertAdjacentHTML("beforeend", `
-      <dialog id="reschedule-dialog">
-        <div class="dlg">
-          <div class="dlg-head">
-            <h2>Reschedule appointment</h2>
-            <p id="rs-summary">Choose another available slot.</p>
-          </div>
-          <div class="dlg-body">
-            <div class="range-bar">
-              <label for="rs-date"><strong>Choose date</strong></label>
-              <input class="input" id="rs-date" type="date">
-            </div>
-            <div id="rs-slots"><p class="muted">Choose a date to view available slots.</p></div>
-            <p id="rs-selected" class="muted" aria-live="polite"></p>
-            <p id="rs-message" class="muted" role="status" aria-live="polite"></p>
-          </div>
-          <div class="dlg-foot">
-            <button class="btn btn-ghost" id="rs-close" type="button">Close</button>
-            <button class="btn btn-primary" id="rs-confirm" type="button" disabled>Confirm reschedule</button>
-          </div>
-        </div>
-      </dialog>`);
-
-    const rsDialog = $("#reschedule-dialog");
-    const rsDate = $("#rs-date", rsDialog);
-    const rsSlotsHost = $("#rs-slots", rsDialog);
-    const rsSelected = $("#rs-selected", rsDialog);
-    const rsMessage = $("#rs-message", rsDialog);
-    const rsConfirm = $("#rs-confirm", rsDialog);
-    const rsState = { appointment: null, from: null, slots: [], chosen: null, pending: false };
-    const pendingRescheduleIds = new Set();
-    const tz = "Asia/Kolkata";
-    const seatLabel = (n) => `${n} seat${n === 1 ? "" : "s"} free`;
-
-    function renderRescheduleSlots(items) {
-      rsState.slots = items;
-      rsState.chosen = null;
-      rsSelected.textContent = "";
-      rsConfirm.disabled = true;
-
-      if (!items.length) {
-        return empty(ICON_CAL, "No alternative slots available", "Try another date. Only free slots for this doctor and consultation type are shown.");
-      }
-
-      const byDay = {};
-      items.forEach((slot, index) => (byDay[slot.date] ||= []).push([slot, index]));
-      return Object.keys(byDay).sort().map((day) => `
-        <div class="slot-day">
-          <div class="slot-day-head"><strong>${esc(prettyDate(day, { year: undefined }))}</strong></div>
-          <div class="slot-pick" role="group" aria-label="Available slots on ${esc(day)}">
-            ${byDay[day].map(([slot, index]) => `
-              <button type="button" data-rs-slot="${index}" aria-pressed="false">
-                <span>${esc(time12(slot.slot_start.slice(11, 16)))}</span>
-                <small>${esc(seatLabel(Number(slot.seats_free)))}</small>
-              </button>`).join("")}
-          </div>
-        </div>`).join("");
-    }
-
-    async function loadRescheduleSlots() {
-      if (!rsState.appointment) return;
-      rsSlotsHost.innerHTML = '<div class="skeleton"></div><div class="skeleton" style="width:60%"></div>';
-      rsState.chosen = null;
-      rsConfirm.disabled = true;
-      rsSelected.textContent = "";
-
-      const appointment = rsState.appointment;
-      const result = await api(
-        "GET",
-        `${EP.doctors}/${encodeURIComponent(appointment.doctor_id)}/slots`,
-        undefined,
-        { from: rsState.from, to: addDays(rsState.from, 6) }
-      );
-
-      if (!result.ok) {
-        rsSlotsHost.innerHTML = problem(result);
-        return;
-      }
-
-      const currentType = String(appointment.consultation_type || "").trim().toLowerCase();
-      const alternatives = listOf(result.data).filter((slot) =>
-        Number(slot.slot_id) !== Number(appointment.slot_id) &&
-        Number(slot.seats_free) > 0 &&
-        String(slot.consultation_type || "").trim().toLowerCase() === currentType
-      );
-      rsSlotsHost.innerHTML = renderRescheduleSlots(alternatives);
-    }
-
-    function openReschedule(appointment) {
-      if (pendingRescheduleIds.has(String(appointment.appointment_id))) {
-        toast("This appointment's reschedule is already processing. Please check My appointments shortly.");
-        return;
-      }
-      if (!appointment.doctor_id) {
-        toast("The appointment response is missing the doctor ID, so slots cannot be loaded.", "error");
-        return;
-      }
-      rsState.appointment = appointment;
-      rsState.from = isoDateIn(tz);
-      rsState.slots = [];
-      rsState.chosen = null;
-      rsState.pending = false;
-      rsDate.min = rsState.from;
-      rsDate.value = rsState.from;
-      $("#rs-summary", rsDialog).textContent = `${appointment.doctor_name || "Doctor"} · ${appointment.consultation_type || "Consultation"} · Current: ${fmtWhen(startOf(appointment))}`;
-      rsSelected.textContent = "";
-      rsMessage.textContent = "";
-      rsConfirm.disabled = true;
-      rsDialog.showModal();
-      loadRescheduleSlots();
-    }
-
-    $("#rs-close", rsDialog).addEventListener("click", () => rsDialog.close());
-    rsDate.addEventListener("change", () => {
-      if (!rsDate.value) return;
-      const today = isoDateIn(tz);
-      rsState.from = rsDate.value < today ? today : rsDate.value;
-      rsDate.value = rsState.from;
-      loadRescheduleSlots();
-    });
-    rsSlotsHost.addEventListener("click", (e) => {
-      const button = e.target.closest("button[data-rs-slot]");
-      if (!button) return;
-      rsState.chosen = rsState.slots[Number(button.dataset.rsSlot)];
-      rsSlotsHost.querySelectorAll("button[data-rs-slot]").forEach((item) =>
-        item.setAttribute("aria-pressed", String(item === button))
-      );
-      rsSelected.textContent = `Selected: ${fmtWhen(rsState.chosen.slot_start)} · ${rsState.chosen.consultation_type}`;
-      rsConfirm.disabled = false;
-    });
-
-    rsConfirm.addEventListener("click", async (e) => {
-      if (rsState.pending) return;
-      await withBusy(e.currentTarget, async () => {
-        if (!rsState.appointment || !rsState.chosen) return;
-        const appointmentId = String(rsState.appointment.appointment_id);
-        const result = await api(
-          "PATCH",
-          `${EP.appointments}/${encodeURIComponent(appointmentId)}`,
-          { slot_id: Number(rsState.chosen.slot_id) }
-        );
-
-        if (!result.ok) {
-          toast(errorMessage(result, "Could not reschedule this appointment."), "error");
-          return;
-        }
-
-        if (result.status === 202 || result.data?.code === "RESCHEDULE_PENDING") {
-          rsState.pending = true;
-          pendingRescheduleIds.add(appointmentId);
-          rsMessage.textContent = "Your reschedule request is still processing. Your appointment will update when the Step Functions workflow finishes.";
-          toast("Reschedule is still processing. Please check My appointments again shortly.");
-          return;
-        }
-
-        rsDialog.close();
-        toast("Appointment rescheduled successfully.");
-        await pages.appointments();
-      });
-      if (rsState.pending) e.currentTarget.disabled = true;
-    });
-
+    $("#upcoming").innerHTML = up.length ? `<div class="timeline">${up.map((a) => apptCard(a, true)).join("")}</div>` : empty(ICON_CAL, "No upcoming appointments", "Book a time with a doctor and it will show up here.", '<a class="btn btn-primary btn-sm" href="/patient/doctors">Find a doctor</a>');
     const render = () => pages.appointments();
+    const rs = { appt: null, from: null, slots: [], chosen: null };
+    const rsDlg = $("#rs-dlg"), rsTz = "Asia/Kolkata";
+    const rsDay = (iso) => prettyDate(iso, { year: undefined });
+    async function rsLoad() {
+      const body = $("#rs-body");
+      body.innerHTML = '<div class="skeleton"></div><div class="skeleton" style="width:60%"></div>';
+      rs.chosen = null; $("#rs-confirm").disabled = true; $("#rs-pick").textContent = "";
+      const to = addDays(rs.from, 6);
+      const r = await api("GET", `${EP.doctors}/${rs.appt.doctor_id}/slots`, undefined, { from: rs.from, to });
+      const bar = `<div class="range-bar"><button class="btn btn-ghost btn-sm" type="button" data-range="-7">← Earlier</button><input class="input" id="rs-from" type="date" value="${esc(rs.from)}" min="${esc(isoDateIn(rsTz))}" aria-label="From date"><span class="muted">to ${esc(prettyDate(to, { weekday: undefined, year: undefined }))}</span><button class="btn btn-ghost btn-sm" type="button" data-range="7">Later →</button></div>`;
+      if (!r.ok) { body.innerHTML = bar + problem(r); return; }
+      rs.slots = (r.data.items || []).filter((s) => s.seats_free > 0 && String(s.slot_id) !== String(rs.appt.slot_id));
+      const byDay = {};
+      rs.slots.forEach((s, i) => (byDay[s.date || s.slot_start.slice(0, 10)] ||= []).push([s, i]));
+      body.innerHTML = bar + (rs.slots.length ? Object.keys(byDay).sort().map((day) => `<div class="slot-day"><div class="slot-day-head"><strong>${esc(rsDay(day))}</strong></div><div class="slot-pick" role="group" aria-label="Slots on ${esc(rsDay(day))}">${byDay[day].map(([s, i]) => `<button type="button" data-s="${i}" aria-pressed="false" title="${esc(s.consultation_type)} · ${esc(s.duration_minutes)} min"><span>${esc(time12(s.slot_start.slice(11, 16)))}</span></button>`).join("")}</div></div>`).join("")
+        : empty(ICON_CAL, "No free slots in this range", "Try the next week."));
+    }
+    const rsShift = (from) => { rs.from = from < isoDateIn(rsTz) ? isoDateIn(rsTz) : from; rsLoad(); };
+    rsDlg.onclick = (e) => {
+      const r = e.target.closest("button[data-range]");
+      if (r) return rsShift(addDays(rs.from, +r.dataset.range));
+      const b = e.target.closest("button[data-s]"); if (!b) return;
+      rs.chosen = rs.slots[+b.dataset.s];
+      rsDlg.querySelectorAll("[data-s]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      $("#rs-pick").textContent = `Selected: ${fmtWhen(rs.chosen.slot_start)}`;
+      $("#rs-confirm").disabled = false;
+    };
+    rsDlg.onchange = (e) => { if (e.target.id === "rs-from" && e.target.value) rsShift(e.target.value); };
+    $("#rs-close").onclick = () => rsDlg.close();
+    $("#rs-confirm").onclick = (e) => withBusy(e.currentTarget, async () => {
+      if (!rs.chosen) return;
+      const r = await api("PATCH", `${EP.appointments}/${encodeURIComponent(rs.appt.appointment_id)}`, { slot_id: rs.chosen.slot_id });
+      if (r.ok && r.data?.code === "RESCHEDULE_PENDING") { toast("Reschedule is still processing. Refresh in a moment.", "error"); rsDlg.close(); render(); return; }
+      if (!r.ok) { toast(errorMessage(r, "Could not reschedule."), "error"); if (r.status === 409) rsLoad(); return; }
+      toast("Appointment rescheduled."); rsDlg.close(); render();
+    });
     document.body.onclick = async (e) => {
-      const rescheduleButton = e.target.closest("button[data-reschedule]");
-      if (rescheduleButton) {
-        const appointment = up.find((a) => String(a.appointment_id) === rescheduleButton.dataset.reschedule);
-        if (appointment) openReschedule(appointment);
-        return;
+      const rb = e.target.closest("button[data-resched]");
+      if (rb) {
+        const a = all.find((x) => String(x.appointment_id) === rb.dataset.resched); if (!a) return;
+        rs.appt = a; rs.from = isoDateIn(rsTz);
+        $("#rs-meta").textContent = `${a.doctor_name || "Doctor"} · currently ${fmtWhen(startOf(a))}`;
+        rsDlg.showModal(); rsLoad(); return;
       }
-
-      const cancelButton = e.target.closest("button[data-cancel]");
-      if (!cancelButton || !window.confirm("Cancel this appointment? Your refund depends on how close it is to the start time.")) return;
-      await withBusy(cancelButton, async () => {
-        const cancelled = await api("DELETE", `${EP.appointments}/${encodeURIComponent(cancelButton.dataset.cancel)}`);
-        if (!cancelled.ok) { toast(errorMessage(cancelled, "Could not cancel."), "error"); return; }
-        const refund = cancelled.data.appointment?.refund;
-        toast(refund ? `Cancelled. Refund: ${money(refund.amount)} (${refund.percent}%).` : "Cancelled.");
-        await render();
+      const b = e.target.closest("button[data-cancel]");
+      if (!b || !window.confirm("Cancel this appointment? Your refund depends on how close it is to the start time.")) return;
+      await withBusy(b, async () => {
+        const c = await api("DELETE", `${EP.appointments}/${encodeURIComponent(b.dataset.cancel)}`);
+        if (!c.ok) { toast(errorMessage(c, "Could not cancel."), "error"); return; }
+        const rf = c.data.appointment?.refund;
+        toast(rf ? `Cancelled. Refund: ${money(rf.amount)} (${rf.percent}%).` : "Cancelled.");
+        render();
       });
     };
-  };
-
-  /* ---------------------------------------------------------------- history (own page) */
-  pages.history = async () => {
-    const r = await api("GET", EP.appointments);
-    if (!r.ok) { $("#history").innerHTML = problem(r); return; }
-    const all = listOf(r.data);
-    const past = all.filter((a) => !isUpcoming(a)).sort((a, b) => String(startOf(b)).localeCompare(String(startOf(a))));
-    $("#history").innerHTML = past.length ? `<div class="timeline">${past.map(apptCard).join("")}</div>` : empty(ICON_CAL, "No past appointments", "Completed and cancelled visits are listed here.");
-  };
-
-  /* ---------------------------------------------------------------- refunds (own page) */
-  pages.refunds = async () => {
     const rr = await api("GET", EP.refunds);
     if ($("#refunds")) $("#refunds").innerHTML = !rr.ok ? problem(rr) : (rr.data.items || []).length
       ? `<div class="timeline">${rr.data.items.map((f) => `<div class="tl-row" style="grid-template-columns:1fr auto"><div class="tl-body"><strong>${esc(f.doctor_name || "Appointment")}</strong><span>${esc(fmtWhen(f.slot_start))} · ${esc(f.consultation_type || "")} · ${esc(f.tier.replace(/_/g, " ").toLowerCase())}</span></div><strong>${esc(money(f.amount))}</strong></div>`).join("")}</div><p class="muted" style="margin:10px 24px">Total refunded: ${esc(money(rr.data.total_refunded))}</p>`
       : empty(ICON_CAL, "No refunds yet", "Refunds for cancelled appointments appear here.");
+    $("#history").innerHTML = past.length ? `<div class="timeline">${past.map(apptCard).join("")}</div>` : empty(ICON_CAL, "No past appointments", "Completed and cancelled visits are listed here.");
   };
 
   /* ---------------------------------------------------------------- doctor search */
@@ -297,55 +151,15 @@
           out.innerHTML = `<div class="card">${empty(ICON_SEARCH, "No doctors found", "Try a broader name or hospital, or clear some filters.")}</div>`;
           return;
         }
-
         out.innerHTML = `<div class="pcards">${items.map((d, i) => {
           const name = d.full_name || "Doctor";
           const fee = d.fee_from != null ? `From ${money(d.fee_from)}` : "Fee on request";
           const next = d.next_available ? `Next free: ${esc(fmtWhen(d.next_available))}` : "No open slots right now";
-
-          // Added: display the doctor's photo when photo_url is returned by the API.
-          const photo = d.photo_url
-            ? `<img class="avatar doctor-photo"
-                src="${esc(d.photo_url)}"
-                alt="${esc(name)}"
-                loading="lazy"
-                data-doctor-photo>`
-            : "";
-
-          // Added: show initials when no photo URL is available.
-          const avatar = `
-            ${photo}
-            <div class="avatar doctor-initials" ${photo ? "hidden" : ""}>
-              ${esc(initials(name))}
-            </div>
-          `;
-
-          return `<article class="pcard">
-            <header>
-              ${avatar}
-              <div>
-                <h3>${esc(name)}</h3>
-                <span class="muted">
-                  ${esc(d.specialization || "")}
-                  ${d.experience_years ? " · " + esc(d.experience_years) + (+d.experience_years === 1 ? " yr" : " yrs") : ""}
-                </span>
-              </div>
-            </header>
+          return `<article class="pcard"><header><div class="avatar">${esc(initials(name))}</div><div><h3>${esc(name)}</h3><span class="muted">${esc(d.specialization || "")}${d.experience_years ? " · " + esc(d.experience_years) + (+d.experience_years === 1 ? " yr" : " yrs") : ""}</span></div></header>
             <div class="meta"><span>${esc(d.hospital_name || "")}</span><span>${esc(d.hospital_city || "")}</span></div>
             <div class="meta"><span>${next}</span></div>
             <footer><strong>${esc(fee)}</strong><button class="btn btn-ghost btn-sm" type="button" data-i="${i}">View profile &amp; slots</button></footer></article>`;
         }).join("")}</div>`;
-
-        // Added: if the photo fails to load, replace it with the doctor's initials.
-        out.querySelectorAll("[data-doctor-photo]").forEach((img) => {
-          img.addEventListener("error", () => {
-            const fallback = document.createElement("div");
-            fallback.className = "avatar doctor-initials";
-            fallback.textContent = initials(img.alt || "Doctor");
-            img.replaceWith(fallback);
-          }, { once: true });
-        });
-
         const from = (page - 1) * PAGE_SIZE + 1, to = from + items.length - 1;
         pager.innerHTML = `<span class="muted">Showing ${from}–${to} of ${total}</span>
           <span><button class="btn btn-ghost btn-sm" type="button" data-p="${page - 1}" ${page <= 1 ? "disabled" : ""}>Previous</button>
@@ -368,21 +182,6 @@
 
     const renderProfile = (p) => {
       let html = "";
-
-      // Added: display the doctor's photo in the individual profile dialog.
-      if (p.photo_url) {
-        html += `
-          <div class="doctor-profile-photo-container">
-            <img
-              class="doctor-profile-photo"
-              src="${esc(p.photo_url)}"
-              alt="${esc(p.full_name || "Doctor")}"
-              data-profile-photo
-            >
-          </div>
-        `;
-      }
-
       if (p.bio) html += `<p>${esc(p.bio)}</p>`;
       const facts = [
         p.qualifications?.length ? ["Qualifications", p.qualifications.join(", ")] : null,
@@ -420,8 +219,8 @@
         const d = data.days.find((x) => x.date === day);
         return `<div class="slot-day"><div class="slot-day-head"><strong>${esc(fmtDay(day))}</strong><span class="muted">${esc(d ? seatLabel(d.free_seats) : "")}</span></div>
           <div class="slot-pick" role="group" aria-label="Slots on ${esc(fmtDay(day))}">${byDay[day].map(([s, i]) =>
-            `<button type="button" data-s="${i}" aria-pressed="false" ${s.seats_free > 0 ? "" : 'data-full="1"'} title="${esc(s.consultation_type)} · ${esc(s.duration_minutes)} min · ${esc(money(s.fee))}">
-              <span>${esc(time12(s.slot_start.slice(11, 16)))}</span><small>${s.seats_free > 0 ? esc(seatLabel(s.seats_free)) : "Full · join waitlist"}</small></button>`).join("")}</div></div>`;
+            `<button type="button" data-s="${i}" aria-pressed="false" ${s.seats_free > 0 ? "" : "disabled"} title="${esc(s.consultation_type)} · ${esc(s.duration_minutes)} min · ${esc(money(s.fee))}">
+              <span>${esc(time12(s.slot_start.slice(11, 16)))}</span><small>${esc(seatLabel(s.seats_free))}</small></button>`).join("")}</div></div>`;
       }).join("");
     };
 
@@ -445,15 +244,6 @@
       const prof = await api("GET", `${EP.doctors}/${d.doctor_id}`);
       body.innerHTML = (prof.ok ? renderProfile(prof.data) : problem(prof)) +
         `<div><strong>Available slots</strong><div id="range-host"></div><div id="slots-area" style="margin-top:10px"></div></div>`;
-
-      // Added: remove a broken profile photo if its URL cannot be loaded.
-      const profilePhoto = body.querySelector("[data-profile-photo]");
-      if (profilePhoto) {
-        profilePhoto.addEventListener("error", () => {
-          profilePhoto.remove();
-        }, { once: true });
-      }
-
       $("#range-host").innerHTML = rangeBar();
       loadSlots();
     });
@@ -472,9 +262,7 @@
       body.querySelectorAll("[data-s]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       const s = dlgState.chosen;
       $("#dd-pick").textContent = `Selected: ${fmtWhen(s.slot_start)} · ${s.consultation_type}`;
-      const full = !(s.seats_free > 0);
-      $("#dd-book").disabled = false; $("#dd-book").textContent = full ? "Join waitlist" : "Book this slot"; $("#dd-book").title = "";
-      if (full) $("#dd-pick").textContent += " · Full: you will be offered the seat if one opens up";
+      $("#dd-book").disabled = false; $("#dd-book").textContent = "Book this slot"; $("#dd-book").title = "";
     });
     body.addEventListener("change", (e) => {
       if (e.target.id !== "slot-from" || !e.target.value) return;
@@ -484,13 +272,6 @@
     });
     $("#dd-book").onclick = (e) => withBusy(e.currentTarget, async () => {
       const s = dlgState.chosen; if (!s) return;
-      if (!(s.seats_free > 0)) {
-        const w = await api("POST", `slots/${s.slot_id}/waitlist`);
-        if (w.ok) toast(`You're #${w.data.position} on the waitlist. See "My waitlists".`);
-        else toast(errorMessage(w, "Could not join the waitlist."), "error");
-        loadSlots();
-        return;
-      }
       // One key per click on this slot: retries of the same click replay the same appointment.
       dlgState.keys ||= {}; const key = (dlgState.keys[s.slot_id] ||= (crypto.randomUUID ? crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(16).slice(2)}`));
       const r = await api("POST", EP.appointments, { slot_id: s.slot_id, idempotency_key: key });
@@ -549,54 +330,45 @@
     });
   };
 
-  /* ---------------------------------------------------------------- waitlists + hold offers (Milestone 6) */
-  pages.waitlists = async () => {
-    const host = $("#wl-list");
-    let items = [];
-    const left = (o) => Math.max(0, o.expires_at - Math.floor(Date.now() / 1000));
-    const mmss = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
+
+  const paged = (el, rows, row, size = 20) => {
+    let n = size;
     const draw = () => {
-      if (!items.length) {
-        host.innerHTML = `<div class="card">${empty(ICON_CAL, "No waitlists", "When a slot is full, open the doctor's slots and choose it to join the waitlist.")}</div>`;
-        return;
-      }
-      host.innerHTML = `<div class="pcards">${items.map((w, i) => {
-        const offer = w.offer;
-        const state = offer
-          ? `<span class="badge badge-green">A seat is held for you</span><div class="muted">Accept within <b data-timer="${i}">${mmss(left(offer))}</b></div>`
-          : `<span class="badge badge-blue">Waiting · position ${esc(w.position ?? "–")}</span>`;
-        const actions = offer
-          ? `<button class="btn btn-teal btn-sm" type="button" data-accept="${i}">Accept seat</button><button class="btn btn-ghost btn-sm" type="button" data-leave="${i}">Decline</button>`
-          : `<button class="btn btn-ghost btn-sm" type="button" data-leave="${i}">Leave waitlist</button>`;
-        return `<article class="pcard"><header><div><h3>${esc(w.doctor_name || "Doctor")}</h3><span class="muted">${esc(w.consultation_type || "")}</span></div></header>
-          <div class="meta"><span>${esc(fmtWhen(w.slot_start))}</span></div><div>${state}</div><footer>${actions}</footer></article>`;
-      }).join("")}</div>`;
+      el.innerHTML = `<div class="timeline">${rows.slice(0, n).map(row).join("")}</div>` +
+        (rows.length > n ? `<div style="padding:12px 24px"><button class="btn btn-ghost btn-sm" type="button" data-more>Show more (${rows.length - n} left)</button></div>` : "");
+      const b = el.querySelector("[data-more]");
+      if (b) b.addEventListener("click", () => { n += size; draw(); });
     };
-    const load = async () => {
-      const r = await api("GET", "patient/waitlists");
-      if (!r.ok) { host.innerHTML = problem(r); return; }
-      items = r.data.items || [];
-      draw();
-    };
-    host.addEventListener("click", async (e) => {
-      const a = e.target.closest("button[data-accept]"), l = e.target.closest("button[data-leave]");
-      const w = items[+((a || l)?.dataset.accept ?? (a || l)?.dataset.leave)];
-      if (!w) return;
-      if (a) {
-        await withBusy(a, async () => {
-          const r = await api("POST", `waitlist-offers/${w.offer.offer_id}/accept`);
-          toast(r.ok ? "Appointment booked from the waitlist." : errorMessage(r, "Could not accept this offer."), r.ok ? undefined : "error");
-        });
-      } else if (l) {
-        if (!(await MS.confirmDialog("Leave this waitlist?", w.offer ? "Your held seat will go to the next patient." : "You will lose your place in the queue.", "Leave"))) return;
-        const r = await api("DELETE", `slots/${w.slot_id}/waitlist`);
-        toast(r.ok ? "You left the waitlist." : errorMessage(r, "Could not leave the waitlist."), r.ok ? undefined : "error");
-      }
-      load();
-    });
-    setInterval(() => items.forEach((w, i) => { const t = host.querySelector(`[data-timer="${i}"]`); if (t && w.offer) t.textContent = mmss(left(w.offer)); }), 1000);
-    setInterval(load, 10000);   // offers appear and expire without a page refresh
-    load();
+    draw();
+  };
+  const badgeOf = (s) => { s = String(s || ""); const c = s === "COMPLETED" ? "badge-green" : s === "NO_SHOW" ? "badge-amber" : s === "CONFIRMED" ? "badge-blue" : "badge-grey"; return `<span class="badge ${c}">${esc(s.replace(/_/g, " ").toLowerCase().replace(/^./, (x) => x.toUpperCase()))}</span>`; };
+  const when = (iso) => { if (!iso) return "Time to be confirmed"; const d = String(iso); return `${prettyDate(d.slice(0, 10))} · ${time12(d.slice(11, 16))}`; };
+  const day = (iso) => (iso ? prettyDate(String(iso).slice(0, 10)) : "—");
+  const row = (title, sub, right) => `<div class="tl-row" style="grid-template-columns:1fr auto"><div class="tl-body"><strong>${esc(title)}</strong><span>${sub}</span></div><span style="display:flex;gap:10px;align-items:center;text-align:right">${right}</span></div>`;
+
+  pages.history = async () => {
+    const el = $("#history");
+    const r = await api("GET", EP.appointments);
+    if (!r.ok) { el.innerHTML = problem(r); return; }
+    const past = listOf(r.data).filter((a) => !isUpcoming(a))
+      .sort((a, b) => String(startOf(b)).localeCompare(String(startOf(a))) || (b.appointment_id - a.appointment_id));
+    if (!past.length) { el.innerHTML = empty(ICON_CAL, "No past appointments", "Completed, no-show and cancelled visits are listed here."); return; }
+    paged(el, past, (a) => row(a.doctor_name || "Appointment",
+      `${esc(when(startOf(a)))}${a.consultation_type ? " · " + esc(a.consultation_type) : ""}${a.cancel_reason ? " · " + esc(a.cancel_reason) : ""}${a.refund ? `<br><small class="muted">Refund: ${esc(money(a.refund.amount))} (${esc(a.refund.percent)}%)</small>` : ""}`,
+      `<strong>${esc(money(a.fee))}</strong>${badgeOf(a.status)}`));
+  };
+
+  pages.refunds = async () => {
+    const el = $("#refunds");
+    const r = await api("GET", EP.refunds);
+    if (!r.ok) { el.innerHTML = problem(r); return; }
+    const items = r.data.items || [];
+    if (!items.length) { el.innerHTML = empty(ICON_CAL, "No refunds yet", "Refunds for cancelled appointments appear here."); return; }
+    const tier = (f) => String(f.tier || "").replace(/_/g, " ").toLowerCase();
+    paged(el, items, (f) => row(f.doctor_name || "Appointment",
+      `${esc(when(f.slot_start))}${f.consultation_type ? " · " + esc(f.consultation_type) : ""} · ${esc(tier(f))} (${esc(f.percent)}%)<br><small class="muted">Refunded ${esc(day(f.created_at))}${f.reason ? " · " + esc(f.reason) : ""}</small>`,
+      `<strong>${esc(money(f.amount))}</strong>`));
+    el.insertAdjacentHTML("beforeend", `<p class="muted" style="margin:10px 24px">Total refunded: ${esc(money(r.data.total_refunded))}</p>`);
   };
 
   (pages[page] || (() => {}))();
