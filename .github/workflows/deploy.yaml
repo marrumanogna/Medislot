@@ -328,7 +328,7 @@ jobs:
             "ArtifactBucketSuffix=${BUCKET_SUFFIX}" \
             "DoctorPhotosBucketSuffix=r20261126-01"
 
-      - name: Copy existing S3 data
+       - name: Copy existing S3 data
         shell: bash
         run: |
           set -euo pipefail
@@ -341,21 +341,47 @@ jobs:
           OLD_PHOTOS="medislot-${ENVIRONMENT}-doctor-photos-initial-${ACCOUNT}-${AWS_REGION}"
           NEW_PHOTOS="medislot-${ENVIRONMENT}-doctor-photos-r20261126-01-${ACCOUNT}-${AWS_REGION}"
 
-          echo "Copying existing Lambda artifacts..."
-          aws s3 sync \
-            "s3://${OLD_ARTIFACTS}" \
-            "s3://${NEW_ARTIFACTS}" \
-            --region "$AWS_REGION" \
-            --only-show-errors
+          copy_if_source_exists() {
+            local source="$1"
+            local destination="$2"
+            local error_output
 
-          echo "Copying existing doctor photos..."
-          aws s3 sync \
-            "s3://${OLD_PHOTOS}" \
-            "s3://${NEW_PHOTOS}" \
-            --region "$AWS_REGION" \
-            --only-show-errors
+            if ! aws s3api head-bucket \
+              --bucket "$destination" \
+              --region "$AWS_REGION" >/dev/null 2>&1; then
+              echo "::error::Destination bucket missing or inaccessible: $destination"
+              return 1
+            fi
 
-          echo "Existing S3 data copied successfully."
+            if error_output=$(aws s3api head-bucket \
+              --bucket "$source" \
+              --region "$AWS_REGION" 2>&1); then
+
+              echo "Copying $source to $destination..."
+
+              aws s3 sync \
+                "s3://${source}" \
+                "s3://${destination}" \
+                --region "$AWS_REGION" \
+                --only-show-errors
+
+            elif grep -Eqi '404|NoSuchBucket|Not Found' <<< "$error_output"; then
+
+              echo "::notice::Legacy source bucket does not exist. Skipping: $source"
+
+            else
+              echo "$error_output" >&2
+              return 1
+            fi
+          }
+
+          echo "Checking existing Lambda artifacts..."
+          copy_if_source_exists "$OLD_ARTIFACTS" "$NEW_ARTIFACTS"
+
+          echo "Checking existing doctor photos..."
+          copy_if_source_exists "$OLD_PHOTOS" "$NEW_PHOTOS"
+
+          echo "S3 data migration checks completed."
 
       - name: Package and upload Lambda code
         shell: bash
