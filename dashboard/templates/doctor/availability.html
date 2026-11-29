@@ -2,10 +2,10 @@
 {% from "partials/icons.html" import icon %}
 {% block content %}
 <section class="card">
-  <div class="card-head"><div><h2>Weekly availability</h2><p id="tz-note">Times are in your profile timezone.</p></div><button class="btn btn-primary btn-sm" id="add-pattern" type="button">Add hours</button></div>
+  <div class="card-head"><div><h2>Weekly availability</h2><p id="tz-note">Times are in your profile timezone.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" id="add-pattern" type="button">Add hours</button><button class="btn btn-primary btn-sm" id="save-avail" type="button" data-busy="Saving…">Save availability</button></div></div>
   <div id="week-body"><div class="skel-block"><div class="skeleton"></div><div class="skeleton" style="width:75%"></div></div></div>
 </section>
-<p class="muted" style="font-size:13.5px">Open slots are generated from these hours for the next 30 days. Changes apply to future slots.</p>
+<p class="muted" style="font-size:13.5px">Save availability creates draft slots for the next 30 days from these hours. Review and publish them on the Schedule page. After that, new days are added automatically every night.</p>
 <dialog id="pat-dlg"><form method="dialog" id="pat-form" novalidate>
   <div class="dlg-head"><h2 id="pat-title">Add hours</h2><p>Choose the days these hours repeat every week.</p></div>
   <div class="dlg-body">
