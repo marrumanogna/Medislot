@@ -507,14 +507,14 @@ Resources:
               - iam:UpdateAssumeRolePolicy
               - iam:PassRole
             Resource:
-              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlotApiGatewayCloudWatchRole
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlot-${Environment}-ApiGatewayCloudWatchRole
 
   ApiGatewayCloudWatchRole:
     Type: AWS::IAM::Role
     DependsOn:
       - MediSlotGitHubActionsApiGatewayPolicy
     Properties:
-      RoleName: MediSlotApiGatewayCloudWatchRole
+      RoleName: !Sub MediSlot-${Environment}-ApiGatewayCloudWatchRole
       Description: Allows API Gateway to publish execution logs to CloudWatch.
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
