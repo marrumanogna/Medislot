@@ -328,7 +328,7 @@ jobs:
             "ArtifactBucketSuffix=${BUCKET_SUFFIX}" \
             "DoctorPhotosBucketSuffix=r20261126-01"
 
-       - name: Copy existing S3 data
+      - name: Copy existing S3 data
         shell: bash
         run: |
           set -euo pipefail
