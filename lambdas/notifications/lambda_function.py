@@ -102,11 +102,55 @@ def compose(detail_type, rtype, d):
         hours = d.get("hours_before")
         title = "Appointment reminder"
         lead = f"Your appointment starts in about {hours} hours." if hours else "Your appointment is coming up."
-    width = max([len(k) for k, _ in rows] or [0])
-    details = "\n".join(f"  {k.ljust(width)} : {v}" for k, v in rows)
-    body = "Hello,\n\n" + lead + "\n" + (f"\n{details}\n" if details else "") + (f"\n{closing}\n" if closing else "") + \
-        "\nRegards,\nThe MediSlot team\n\nThis is an automated message, please do not reply."
-    return f"MediSlot: {title}", lead + (" " + " | ".join(f"{k}: {v}" for k, v in rows) if rows else ""), body
+    # Keep the original machine-readable notification text unchanged.
+    text = lead + (" " + " | ".join(f"{k}: {v}" for k, v in rows) if rows else "")
+
+    # Email-only formatting; retain the original machine-readable text.
+    data = {**d, **(d.get("email_details") or {})}
+    def field(key):
+        return str(data.get(key) or "Not available")
+    def date_time(key):
+        return when(data.get(key)) or "Not available"
+    status, action = {
+        "AppointmentBooked": ("CONFIRMED", "Please review your appointment schedule."),
+        "AppointmentRescheduled": ("RESCHEDULED", "Please follow the new appointment schedule."),
+        "AppointmentCancelled": ("CANCELLED", "This appointment is no longer scheduled."),
+        "WaitlistOfferIssued": ("ACTION REQUIRED", closing),
+        "WaitlistOfferExpired": ("OFFER EXPIRED", "Please check available appointments in MediSlot if you still need a consultation."),
+    }.get(detail_type, ("UPCOMING", "Please be ready at the scheduled time."))
+    heading = title
+    if detail_type == "AppointmentBooked" and d.get("via") == "waitlist":
+        heading = "Reserved seat booking confirmed"
+        lead = "Your reserved seat has been successfully booked." if patient else "A patient has booked a reserved seat with you."
+    if detail_type == "ReminderDue" and d.get("hours_before"):
+        heading = f"{d['hours_before']}-hour appointment reminder"
+    separator = "--------------------------------------------------"
+    lines = [separator, "MEDISLOT | Appointment Services", separator, "", heading.upper(),
+             f"Status: {status}", "", f"Hello {data.get('patient_name' if patient else 'doctor_name') or ('Patient' if patient else 'Doctor')},", "", lead, "",
+             "CONSULTATION DETAILS", separator,
+             f"Patient name       : {field('patient_name')}",
+             f"Doctor name        : {field('doctor_name')}",
+             f"Specialization     : {field('specialization')}",
+             f"Consultation type  : {field('consultation_type')}", "",
+             "APPOINTMENT SCHEDULE", separator]
+    if detail_type == "AppointmentRescheduled":
+        lines.extend([f"Previous start     : {date_time('old_start')}", f"Previous end       : {date_time('old_end')}", "", "UPDATED SCHEDULE"])
+    lines.extend([f"Start time         : {date_time('slot_start')}", f"End time           : {date_time('slot_end')}"])
+    if detail_type == "AppointmentBooked" and d.get("fee") is not None:
+        lines.extend(["", "BOOKING DETAILS", separator, f"Consultation fee   : {d['fee']}"])
+    if detail_type == "AppointmentCancelled":
+        lines.extend(["", "CANCELLATION DETAILS", separator, "Cancelled by       : " + ("Doctor" if d.get("status") == "CANCELLED_BY_DOCTOR" else "Patient")])
+        if d.get("reason"):
+            lines.append(f"Reason             : {d['reason']}")
+        if patient and d.get("refund_amount") is not None:
+            lines.extend([f"Refund amount      : {d['refund_amount']}", f"Refund percentage  : {d.get('refund_percent')}%"])
+    if detail_type == "WaitlistOfferIssued":
+        lines.extend(["", "RESERVATION DETAILS", separator, f"Accept before      : {date_time('expires_at')}", "Your seat is held temporarily; booking is not yet confirmed."])
+    if detail_type == "WaitlistOfferExpired":
+        lines.extend(["", "RESERVATION DETAILS", separator, "The reservation is no longer available."])
+    lines.extend(["", "NEXT STEPS", separator, action, "", "Regards,", "The MediSlot Team", "", separator, "Automated notification | Please do not reply.", separator])
+    body = "\n".join(lines)
+    return f"MediSlot: {title}", text, body
 
 
 def send(event_key, detail_type, rtype, rid, detail):

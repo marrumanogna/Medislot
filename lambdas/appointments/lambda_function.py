@@ -195,12 +195,53 @@ class Metrics:
 # EventBridge
 # --------------------------------------------------------------------------- #
 
+
+
+def notification_details(detail):
+    """Best-effort read-only enrichment; never block the original event."""
+    conn = None
+    try:
+        conn = dbconn(config())
+        cur = conn.cursor()
+        slot_id = detail.get("new_slot_id") or detail.get("slot_id")
+        if slot_id is None:
+            cur.execute("SELECT slot_id FROM appointments WHERE appointment_id = %s", (detail.get("appointment_id"),))
+            row = cur.fetchone()
+            slot_id = row["slot_id"] if row else None
+        cur.execute("SELECT pt.full_name AS patient_name, dp.full_name AS doctor_name, dp.specialization, "
+                    "c.name AS consultation_type, s.slot_start, s.slot_end "
+                    "FROM appointment_slots s JOIN consultation_catalogue c ON c.consultation_type_id=s.consultation_type_id "
+                    "LEFT JOIN doctor_profiles dp ON dp.user_id=s.doctor_id "
+                    "LEFT JOIN patients pt ON pt.patient_id=%s WHERE s.slot_id=%s", (detail.get("patient_id"), slot_id))
+        data = cur.fetchone() or {}
+        for key in ("slot_start", "slot_end"):
+            if data.get(key):
+                data[key] = data[key].isoformat() + "Z"
+        if detail.get("old_slot_id"):
+            cur.execute("SELECT slot_end FROM appointment_slots WHERE slot_id=%s", (detail["old_slot_id"],))
+            old = cur.fetchone()
+            if old and old.get("slot_end"):
+                data["old_end"] = old["slot_end"].isoformat() + "Z"
+        return {**detail, "email_details": data}
+    except Exception:
+        logger.exception("Notification detail enrichment failed")
+        return detail
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 class Events:
     def __init__(self):
         self._client = None
         self.cid = None  # correlation id of the request being served
 
     def publish(self, detail_type, detail):
+        if detail_type in ("AppointmentBooked", "AppointmentRescheduled", "AppointmentCancelled", "WaitlistOfferIssued", "WaitlistOfferExpired"):
+            detail = notification_details(detail)
         if self.cid:
             detail = {**detail, "correlationId": self.cid}
         try:
