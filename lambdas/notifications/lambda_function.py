@@ -10,7 +10,7 @@ import json
 import logging
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import boto3
 from botocore.exceptions import ClientError
@@ -19,6 +19,7 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 ENV = os.environ.get("ENVIRONMENT", "dev")
 LOG_TTL = 30 * 24 * 3600
+IST = timezone(timedelta(hours=5, minutes=30))
 
 _sns = _log = None
 
@@ -54,26 +55,28 @@ def recipients(detail_type, d):
 
 
 def when(value):
-    """Human readable time with the offset it was issued in, e.g. 'Thu 26 Nov 2026, 10:00 AM (UTC+05:30)'."""
+    """Compact time in IST, e.g. '01 Dec 2026, 09:00 AM IST'."""
     if not value:
         return ""
     try:
-        dt = datetime.fromisoformat(str(value))
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
         return str(value)
-    off = dt.strftime("%z")
-    return dt.strftime("%a %d %b %Y, %I:%M %p") + (f" (UTC{off[:3]}:{off[3:]})" if off else "")
+    if dt.tzinfo is None:
+        return dt.strftime("%d %b %Y, %I:%M %p")
+    return dt.astimezone(IST).strftime("%d %b %Y, %I:%M %p") + " IST"
 
 
 def compose(detail_type, rtype, d):
-    """Returns (subject, one-line text, formatted e-mail body)."""
+    """Returns (subject, one-line text, compact e-mail body). Rows are only shown when the event carries them."""
     patient = rtype == "patient"
-    rows = []
-    if d.get("appointment_id") is not None:
-        rows.append(("Appointment", f"#{d['appointment_id']}"))
-    if d.get("slot_start"):
-        rows.append(("When", when(d["slot_start"])))
-    closing = ""
+    rows = [(k, v) for k, v in (
+        ("Appointment ID", d.get("appointment_id")), ("Patient", d.get("patient_name")),
+        ("Doctor", d.get("doctor_name")), ("Specialization", d.get("specialization")),
+        ("Consultation", d.get("consultation")), ("Start", when(d.get("slot_start"))),
+        ("End", when(d.get("slot_end"))), ("Fee (INR)", d.get("fee"))) if v not in (None, "")]
+    closing = "Open MediSlot to manage your appointment."
+    subject = None
     if detail_type == "AppointmentBooked":
         title = "Appointment booked"
         lead = "Your appointment is confirmed." if patient else "A patient has booked an appointment with you."
@@ -101,12 +104,15 @@ def compose(detail_type, rtype, d):
     else:
         hours = d.get("hours_before")
         title = "Appointment reminder"
-        lead = f"Your appointment starts in about {hours} hours." if hours else "Your appointment is coming up."
+        subject = f"MediSlot appointment reminder - {hours} hours" if hours else None
+        lead = (f"This is a reminder that you have an appointment in approximately {hours} hours."
+                if hours else "Your appointment is coming up.")
+    name = d.get("patient_name") if patient else d.get("doctor_name")
     width = max([len(k) for k, _ in rows] or [0])
-    details = "\n".join(f"  {k.ljust(width)} : {v}" for k, v in rows)
-    body = "Hello,\n\n" + lead + "\n" + (f"\n{details}\n" if details else "") + (f"\n{closing}\n" if closing else "") + \
-        "\nRegards,\nThe MediSlot team\n\nThis is an automated message, please do not reply."
-    return f"MediSlot: {title}", lead + (" " + " | ".join(f"{k}: {v}" for k, v in rows) if rows else ""), body
+    details = "\n".join(f"{k.ljust(width)} : {v}" for k, v in rows)
+    body = (f"Dear {name}," if name else "Hello,") + "\n\n" + lead + "\n" + (f"\n{details}\n" if details else "") + \
+        f"\n{closing}\n\nTeam MediSlot"
+    return subject or f"MediSlot: {title}", lead + (" " + " | ".join(f"{k}: {v}" for k, v in rows) if rows else ""), body
 
 
 def send(event_key, detail_type, rtype, rid, detail):

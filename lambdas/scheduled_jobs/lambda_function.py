@@ -91,8 +91,13 @@ def run_reminders(cur, log, now=None, publisher=publish, hours=None, catchup=Non
     logger.info("Reminder run started: env=%s now=%s hours=%s catchup_minutes=%s", ENV, now.isoformat(), list(hours), catchup)
     for h in hours:
         upper, lower = now + timedelta(hours=h), now + timedelta(hours=h) - timedelta(minutes=catchup)
-        cur.execute("SELECT appointment_id, patient_id, doctor_id, slot_start FROM appointments "
-                    "WHERE status = 'CONFIRMED' AND slot_start > %s AND slot_start <= %s AND slot_start > %s",
+        cur.execute("SELECT a.appointment_id, a.patient_id, a.doctor_id, a.slot_start, a.slot_end, a.fee, "
+                    "p.full_name AS patient_name, d.full_name AS doctor_name, d.specialization, c.name AS consultation "
+                    "FROM appointments a "
+                    "LEFT JOIN patients p ON p.patient_id = a.patient_id "
+                    "LEFT JOIN doctor_profiles d ON d.user_id = a.doctor_id "
+                    "LEFT JOIN consultation_catalogue c ON c.consultation_type_id = a.consultation_type_id "
+                    "WHERE a.status = 'CONFIRMED' AND a.slot_start > %s AND a.slot_start <= %s AND a.slot_start > %s",
                     (now, upper, lower))
         due = cur.fetchall()
         logger.info("Reminder window: hours_before=%s window=(%s, %s] appointments_due=%s", h, lower.isoformat(), upper.isoformat(), len(due))
@@ -103,9 +108,13 @@ def run_reminders(cur, log, now=None, publisher=publish, hours=None, catchup=Non
                 logger.info("Reminder skipped (already dispatched): key=%s", key)
                 continue
             try:
+                extra = {"patient_name": a.get("patient_name"), "doctor_name": a.get("doctor_name"),
+                         "specialization": a.get("specialization"), "consultation": a.get("consultation"),
+                         "slot_end": a["slot_end"].isoformat() + "Z" if a.get("slot_end") else None,
+                         "fee": f"{a['fee']:.2f}" if a.get("fee") is not None else None}
                 publisher({"appointment_id": int(a["appointment_id"]), "patient_id": int(a["patient_id"]),
                            "doctor_id": int(a["doctor_id"]), "slot_start": a["slot_start"].isoformat() + "Z",
-                           "hours_before": h, "interval": interval})
+                           "hours_before": h, "interval": interval, **{k: v for k, v in extra.items() if v is not None}})
             except Exception:
                 logger.exception("Reminder publish failed, dispatch claim released: key=%s", key)
                 log.release(key)
