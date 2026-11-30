@@ -6,13 +6,13 @@ Parameters:
     Default: ''
     AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
     ConstraintDescription: Must be empty or a valid e-mail address.
-    Description: Address subscribed to the patient notification topic (GitHub secret NOTIFY_PATIENT_EMAIL). Empty = no subscription.
+    Description: SES destination for patient notifications (GitHub secret NOTIFY_PATIENT_EMAIL). Empty = no email delivery.
   DoctorNotificationEmail:
     Type: String
     Default: ''
     AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
     ConstraintDescription: Must be empty or a valid e-mail address.
-    Description: Address subscribed to the doctor notification topic (GitHub secret NOTIFY_DOCTOR_EMAIL). Empty = no subscription.
+    Description: SES destination for doctor notifications (GitHub secret NOTIFY_DOCTOR_EMAIL). Empty = no email delivery.
   Environment:
     Type: String
     Default: dev
@@ -1961,6 +1961,9 @@ Resources:
           ENVIRONMENT: !Ref Environment
           PATIENT_TOPIC_ARN: !Ref PatientNotificationsTopic
           DOCTOR_TOPIC_ARN: !Ref DoctorNotificationsTopic
+          PATIENT_NOTIFICATION_EMAIL: !Ref PatientNotificationEmail
+          DOCTOR_NOTIFICATION_EMAIL: !Ref DoctorNotificationEmail
+          SES_SENDER_EMAIL: !If [HasSesSender, !Ref SesSenderEmail, !Ref PatientNotificationEmail]
   ScheduledJobsFunction:
     Type: AWS::Lambda::Function
     Properties:

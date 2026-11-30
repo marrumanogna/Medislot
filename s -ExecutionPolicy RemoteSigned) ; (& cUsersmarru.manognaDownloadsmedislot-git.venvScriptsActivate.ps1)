@@ -1,0 +1,434 @@
+warning: in the working copy of '.github/workflows/deploy.yaml', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'cloudformation/auth-stack.yaml', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'lambdas/appointments/lambda_function.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'lambdas/notifications/lambda_function.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'lambdas/scheduled_jobs/lambda_function.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'lambdas/waitlist/lambda_function.py', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/.github/workflows/deploy.yaml b/.github/workflows/deploy.yaml[m
+[1mindex 2cc540d..5938445 100644[m
+[1m--- a/.github/workflows/deploy.yaml[m
+[1m+++ b/.github/workflows/deploy.yaml[m
+[36m@@ -437,6 +437,7 @@[m [mjobs:[m
+         env:[m
+           NOTIFY_PATIENT_EMAIL: ${{ secrets.NOTIFY_PATIENT_EMAIL }}[m
+           NOTIFY_DOCTOR_EMAIL: ${{ secrets.NOTIFY_DOCTOR_EMAIL }}[m
+[32m+[m[32m          SES_SENDER_EMAIL: ${{ secrets.SES_SENDER_EMAIL }}[m
+         run: |[m
+           set -euo pipefail[m
+ [m
+[36m@@ -450,7 +451,8 @@[m [mjobs:[m
+             "ArtifactPrefix=lambda/${GITHUB_SHA}" \[m
+             "DoctorPhotosBucketName=medislot-${ENVIRONMENT}-doctor-photos-r20261126-01-${ACCOUNT}-${AWS_REGION}" \[m
+             "PatientNotificationEmail=${NOTIFY_PATIENT_EMAIL:-}" \[m
+[31m-            "DoctorNotificationEmail=${NOTIFY_DOCTOR_EMAIL:-}"[m
+[32m+[m[32m            "DoctorNotificationEmail=${NOTIFY_DOCTOR_EMAIL:-}" \[m
+[32m+[m[32m            "SesSenderEmail=${SES_SENDER_EMAIL:-}"[m
+       - name: Deploy Dashboard stack[m
+         shell: bash[m
+         run: |[m
+[1mdiff --git a/cloudformation/auth-stack.yaml b/cloudformation/auth-stack.yaml[m
+[1mindex 92f5306..e24b5ce 100644[m
+[1m--- a/cloudformation/auth-stack.yaml[m
+[1m+++ b/cloudformation/auth-stack.yaml[m
+[36m@@ -6,13 +6,13 @@[m [mParameters:[m
+     Default: ''[m
+     AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'[m
+     ConstraintDescription: Must be empty or a valid e-mail address.[m
+[31m-    Description: Address subscribed to the patient notification topic (GitHub secret NOTIFY_PATIENT_EMAIL). Empty = no subscription.[m
+[32m+[m[32m    Description: SES destination for patient notifications (GitHub secret NOTIFY_PATIENT_EMAIL). Empty = no email delivery.[m
+   DoctorNotificationEmail:[m
+     Type: String[m
+     Default: ''[m
+     AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'[m
+     ConstraintDescription: Must be empty or a valid e-mail address.[m
+[31m-    Description: Address subscribed to the doctor notification topic (GitHub secret NOTIFY_DOCTOR_EMAIL). Empty = no subscription.[m
+[32m+[m[32m    Description: SES destination for doctor notifications (GitHub secret NOTIFY_DOCTOR_EMAIL). Empty = no email delivery.[m
+   Environment:[m
+     Type: String[m
+     Default: dev[m
+[36m@@ -1961,6 +1961,9 @@[m [mResources:[m
+           ENVIRONMENT: !Ref Environment[m
+           PATIENT_TOPIC_ARN: !Ref PatientNotificationsTopic[m
+           DOCTOR_TOPIC_ARN: !Ref DoctorNotificationsTopic[m
+[32m+[m[32m          PATIENT_NOTIFICATION_EMAIL: !Ref PatientNotificationEmail[m
+[32m+[m[32m          DOCTOR_NOTIFICATION_EMAIL: !Ref DoctorNotificationEmail[m
+[32m+[m[32m          SES_SENDER_EMAIL: !If [HasSesSender, !Ref SesSenderEmail, !Ref PatientNotificationEmail][m
+   ScheduledJobsFunction:[m
+     Type: AWS::Lambda::Function[m
+     Properties:[m
+[1mdiff --git a/lambdas/appointments/lambda_function.py b/lambdas/appointments/lambda_function.py[m
+[1mindex ecd1f7a..185cee0 100644[m
+[1m--- a/lambdas/appointments/lambda_function.py[m
+[1m+++ b/lambdas/appointments/lambda_function.py[m
+[36m@@ -195,12 +195,53 @@[m [mclass Metrics:[m
+ # EventBridge[m
+ # --------------------------------------------------------------------------- #[m
+ [m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef notification_details(detail):[m
+[32m+[m[32m    """Best-effort read-only enrichment; never block the original event."""[m
+[32m+[m[32m    conn = None[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        conn = dbconn(config())[m
+[32m+[m[32m        cur = conn.cursor()[m
+[32m+[m[32m        slot_id = detail.get("new_slot_id") or detail.get("slot_id")[m
+[32m+[m[32m        if slot_id is None:[m
+[32m+[m[32m            cur.execute("SELECT slot_id FROM appointments WHERE appointment_id = %s", (detail.get("appointment_id"),))[m
+[32m+[m[32m            row = cur.fetchone()[m
+[32m+[m[32m            slot_id = row["slot_id"] if row else None[m
+[32m+[m[32m        cur.execute("SELECT pt.full_name AS patient_name, dp.full_name AS doctor_name, dp.specialization, "[m
+[32m+[m[32m                    "c.name AS consultation_type, s.slot_start, s.slot_end "[m
+[32m+[m[32m                    "FROM appointment_slots s JOIN consultation_catalogue c ON c.consultation_type_id=s.consultation_type_id "[m
+[32m+[m[32m                    "LEFT JOIN doctor_profiles dp ON dp.user_id=s.doctor_id "[m
+[32m+[m[32m                    "LEFT JOIN patients pt ON pt.patient_id=%s WHERE s.slot_id=%s", (detail.get("patient_id"), slot_id))[m
+[32m+[m[32m        data = cur.fetchone() or {}[m
+[32m+[m[32m        for key in ("slot_start", "slot_end"):[m
+[32m+[m[32m            if data.get(key):[m
+[32m+[m[32m                data[key] = data[key].isoformat() + "Z"[m
+[32m+[m[32m        if detail.get("old_slot_id"):[m
+[32m+[m[32m            cur.execute("SELECT slot_end FROM appointment_slots WHERE slot_id=%s", (detail["old_slot_id"],))[m
+[32m+[m[32m            old = cur.fetchone()[m
+[32m+[m[32m            if old and old.get("slot_end"):[m
+[32m+[m[32m                data["old_end"] = old["slot_end"].isoformat() + "Z"[m
+[32m+[m[32m        return {**detail, "email_details": data}[m
+[32m+[m[32m    except Exception:[m
+[32m+[m[32m        logger.exception("Notification detail enrichment failed")[m
+[32m+[m[32m        return detail[m
+[32m+[m[32m    finally:[m
+[32m+[m[32m        if conn is not None:[m
+[32m+[m[32m            try:[m
+[32m+[m[32m                conn.close()[m
+[32m+[m[32m            except Exception:[m
+[32m+[m[32m                pass[m
+[32m+[m
+[32m+[m
+ class Events:[m
+     def __init__(self):[m
+         self._client = None[m
+         self.cid = None  # correlation id of the request being served[m
+ [m
+     def publish(self, detail_type, detail):[m
+[32m+[m[32m        if detail_type in ("AppointmentBooked", "AppointmentRescheduled", "AppointmentCancelled", "WaitlistOfferIssued", "WaitlistOfferExpired"):[m
+[32m+[m[32m            detail = notification_details(detail)[m
+         if self.cid:[m
+             detail = {**detail, "correlationId": self.cid}[m
+         try:[m
+[1mdiff --git a/lambdas/notifications/lambda_function.py b/lambdas/notifications/lambda_function.py[m
+[1mindex 7ca0e53..bad4d8a 100644[m
+[1m--- a/lambdas/notifications/lambda_function.py[m
+[1m+++ b/lambdas/notifications/lambda_function.py[m
+[36m@@ -6,6 +6,7 @@[m [mBEFORE publishing. A redelivered SQS message or a second dispatcher run hits the[m
+ If SNS fails the log row is deleted and the message returns to the queue (then the DLQ after retries).[m
+ """[m
+ [m
+[32m+[m[32mfrom html import escape[m
+ import json[m
+ import logging[m
+ import os[m
+[36m@@ -20,7 +21,7 @@[m [mlogger.setLevel(logging.INFO)[m
+ ENV = os.environ.get("ENVIRONMENT", "dev")[m
+ LOG_TTL = 30 * 24 * 3600[m
+ [m
+[31m-_sns = _log = None[m
+[32m+[m[32m_sns = _log = _ses = None[m
+ [m
+ [m
+ def sns():[m
+[36m@@ -29,6 +30,12 @@[m [mdef sns():[m
+     return _sns[m
+ [m
+ [m
+[32m+[m[32mdef ses():[m
+[32m+[m[32m    global _ses[m
+[32m+[m[32m    _ses = _ses or boto3.client("ses")[m
+[32m+[m[32m    return _ses[m
+[32m+[m
+[32m+[m
+ def dispatch_log():[m
+     global _log[m
+     _log = _log or boto3.resource("dynamodb").Table(f"MediSlot-{ENV}-NotificationLog")[m
+[36m@@ -102,16 +109,130 @@[m [mdef compose(detail_type, rtype, d):[m
+         hours = d.get("hours_before")[m
+         title = "Appointment reminder"[m
+         lead = f"Your appointment starts in about {hours} hours." if hours else "Your appointment is coming up."[m
+[31m-    width = max([len(k) for k, _ in rows] or [0])[m
+[31m-    details = "\n".join(f"  {k.ljust(width)} : {v}" for k, v in rows)[m
+[31m-    body = "Hello,\n\n" + lead + "\n" + (f"\n{details}\n" if details else "") + (f"\n{closing}\n" if closing else "") + \[m
+[31m-        "\nRegards,\nThe MediSlot team\n\nThis is an automated message, please do not reply."[m
+[31m-    return f"MediSlot: {title}", lead + (" " + " | ".join(f"{k}: {v}" for k, v in rows) if rows else ""), body[m
+[32m+[m[32m    # Keep the original machine-readable notification text unchanged.[m
+[32m+[m[32m    text = lead + (" " + " | ".join(f"{k}: {v}" for k, v in rows) if rows else "")[m
+[32m+[m
+[32m+[m[32m    # Email-only formatting; retain the original machine-readable text.[m
+[32m+[m[32m    data = {**d, **(d.get("email_details") or {})}[m
+[32m+[m[32m    def field(key):[m
+[32m+[m[32m        return str(data.get(key) or "Not available")[m
+[32m+[m[32m    def date_time(key):[m
+[32m+[m[32m        return when(data.get(key)) or "Not available"[m
+[32m+[m[32m    status, action = {[m
+[32m+[m[32m        "AppointmentBooked": ("CONFIRMED", "Please review your appointment schedule."),[m
+[32m+[m[32m        "AppointmentRescheduled": ("RESCHEDULED", "Please follow the new appointment schedule."),[m
+[32m+[m[32m        "AppointmentCancelled": ("CANCELLED", "This appointment is no longer scheduled."),[m
+[32m+[m[32m        "WaitlistOfferIssued": ("ACTION REQUIRED", closing),[m
+[32m+[m[32m        "WaitlistOfferExpired": ("OFFER EXPIRED", "Please check available appointments in MediSlot if you still need a consultation."),[m
+[32m+[m[32m    }.get(detail_type, ("UPCOMING", "Please be ready at the scheduled time."))[m
+[32m+[m[32m    heading = title[m
+[32m+[m[32m    if detail_type == "AppointmentBooked" and d.get("via") == "waitlist":[m
+[32m+[m[32m        heading = "Reserved seat booking confirmed"[m
+[32m+[m[32m        lead = "Your reserved seat has been successfully booked." if patient else "A patient has booked a reserved seat with you."[m
+[32m+[m[32m    if detail_type == "ReminderDue" and d.get("hours_before"):[m
+[32m+[m[32m        heading = f"{d['hours_before']}-hour appointment reminder"[m
+[32m+[m[32m    separator = "--------------------------------------------------"[m
+[32m+[m[32m    recipient_name = data.get('patient_name' if patient else 'doctor_name') or ('Patient' if patient else 'Doctor')[m
+[32m+[m[32m    lines = [f"Hello {recipient_name},", "", separator, "MEDISLOT | Appointment Services", separator,[m
+[32m+[m[32m             "", heading.upper(), f"Status: {status}", "", lead, "",[m
+[32m+[m[32m             "CONSULTATION DETAILS", separator,[m
+[32m+[m[32m             f"Patient name: {field('patient_name')}",[m
+[32m+[m[32m             f"Doctor name: {field('doctor_name')}",[m
+[32m+[m[32m             f"Specialization: {field('specialization')}",[m
+[32m+[m[32m             f"Consultation type: {field('consultation_type')}", "",[m
+[32m+[m[32m             "APPOINTMENT SCHEDULE", separator][m
+[32m+[m[32m    if detail_type == "AppointmentRescheduled":[m
+[32m+[m[32m        lines.extend([f"Previous start: {date_time('old_start')}", f"Previous end: {date_time('old_end')}", "", "UPDATED SCHEDULE", separator])[m
+[32m+[m[32m    lines.extend([f"Start time: {date_time('slot_start')}", f"End time: {date_time('slot_end')}"])[m
+[32m+[m[32m    if detail_type == "AppointmentBooked" and d.get("fee") is not None:[m
+[32m+[m[32m        lines.extend(["", "BOOKING DETAILS", separator, f"Consultation fee: {d['fee']}"])[m
+[32m+[m[32m    if detail_type == "AppointmentCancelled":[m
+[32m+[m[32m        lines.extend(["", "CANCELLATION DETAILS", separator, "Cancelled by: " + ("Doctor" if d.get("status") == "CANCELLED_BY_DOCTOR" else "Patient")])[m
+[32m+[m[32m        if d.get("reason"):[m
+[32m+[m[32m            lines.append(f"Reason: {d['reason']}")[m
+[32m+[m[32m        if patient and d.get("refund_amount") is not None:[m
+[32m+[m[32m            lines.extend([f"Refund amount: {d['refund_amount']}", f"Refund percentage: {d.get('refund_percent')}%"])[m
+[32m+[m[32m    if detail_type == "WaitlistOfferIssued":[m
+[32m+[m[32m        lines.extend(["", "RESERVATION DETAILS", separator, f"Accept before: {date_time('expires_at')}", "Your seat is held temporarily; booking is not yet confirmed."])[m
+[32m+[m[32m    if detail_type == "WaitlistOfferExpired":[m
+[32m+[m[32m        lines.extend(["", "RESERVATION DETAILS", separator, "The reservation is no longer available."])[m
+[32m+[m[32m    lines.extend(["", "NEXT STEPS", separator, action, "", "Regards,", "The MediSlot Team", "", separator, "Automated notification | Please do not reply.", separator])[m
+[32m+[m[32m    body = "\n".join(lines)[m
+[32m+[m[32m    return f"MediSlot: {title}", text, body[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef html_email(detail_type, rtype, detail, body):[m
+[32m+[m[32m    """Render the same approved plain-text content as email-safe HTML."""[m
+[32m+[m[32m    lines = body.splitlines()[m
+[32m+[m[32m    heading = lines[6][m
+[32m+[m[32m    status = lines[7].removeprefix("Status: ")[m
+[32m+[m[32m    color, tint = {[m
+[32m+[m[32m        "CONFIRMED": ("#166534", "#dcfce7"),[m
+[32m+[m[32m        "CANCELLED": ("#b91c1c", "#fee2e2"),[m
+[32m+[m[32m        "OFFER EXPIRED": ("#b91c1c", "#fee2e2"),[m
+[32m+[m[32m        "ACTION REQUIRED": ("#92400e", "#fef3c7"),[m
+[32m+[m[32m        "RESCHEDULED": ("#1d4ed8", "#dbeafe"),[m
+[32m+[m[32m        "UPCOMING": ("#1d4ed8", "#dbeafe"),[m
+[32m+[m[32m    }.get(status, ("#334155", "#e2e8f0"))[m
+[32m+[m[32m    if detail_type == "ReminderDue" and str(detail.get("hours_before")) == "2":[m
+[32m+[m[32m        color, tint = "#92400e", "#fef3c7"[m
+[32m+[m[32m    sections = [][m
+[32m+[m[32m    current = None[m
+[32m+[m[32m    headings = {"CONSULTATION DETAILS", "APPOINTMENT SCHEDULE", "UPDATED SCHEDULE",[m
+[32m+[m[32m                "BOOKING DETAILS", "CANCELLATION DETAILS", "RESERVATION DETAILS", "NEXT STEPS"}[m
+[32m+[m[32m    for line in lines[10:]:[m
+[32m+[m[32m        if line == "Regards,":[m
+[32m+[m[32m            break[m
+[32m+[m[32m        if line in headings:[m
+[32m+[m[32m            current = (line, [])[m
+[32m+[m[32m            sections.append(current)[m
+[32m+[m[32m        elif current and line and not line.startswith("-----"):[m
+[32m+[m[32m            current[1].append(line)[m
+[32m+[m[32m    def row(label, value):[m
+[32m+[m[32m        return (f'<tr><td style="padding:7px 0;color:#64748b;font-size:14px;vertical-align:top">{escape(label)}</td>'[m
+[32m+[m[32m                f'<td align="right" style="padding:7px 0 7px 12px;color:#172033;font-size:14px;font-weight:600;overflow-wrap:anywhere">{escape(value)}</td></tr>')[m
+[32m+[m[32m    chunks = [][m
+[32m+[m[32m    for name, values in sections:[m
+[32m+[m[32m        rows, notes = [], [][m
+[32m+[m[32m        for value in values:[m
+[32m+[m[32m            if ": " in value and name != "NEXT STEPS":[m
+[32m+[m[32m                label, val = value.split(": ", 1)[m
+[32m+[m[32m                if label.startswith("Refund "):[m
+[32m+[m[32m                    continue[m
+[32m+[m[32m                rows.append(row(label, val))[m
+[32m+[m[32m            else:[m
+[32m+[m[32m                notes.append(f'<p style="margin:8px 0;line-height:1.6">{escape(value)}</p>')[m
+[32m+[m[32m        title = "What's next?" if name == "NEXT STEPS" else name.capitalize()[m
+[32m+[m[32m        chunks.append(f'<h2 style="font-size:16px;margin:24px 0 8px;color:#172033">{escape(title)}</h2>'[m
+[32m+[m[32m                      + ('<table role="presentation" width="100%" cellspacing="0" cellpadding="0">'+''.join(rows)+'</table>' if rows else '') + ''.join(notes))[m
+[32m+[m[32m        if name == "CANCELLATION DETAILS" and rtype == "patient" and detail.get("refund_amount") is not None:[m
+[32m+[m[32m            amount = escape(str(detail["refund_amount"]))[m
+[32m+[m[32m            percent = detail.get("refund_percent")[m
+[32m+[m[32m            pct = f'<p style="margin:8px 0 0">{escape(str(percent))}% refund</p>' if percent is not None else ''[m
+[32m+[m[32m            chunks.append(f'<div style="margin:16px 0;padding:16px;border:1px solid #cce4d4;border-radius:12px;color:#166534"><div style="font-size:13px;font-weight:600">REFUND DETAILS</div><div style="font-size:24px;font-weight:700;margin-top:6px">{amount}</div>{pct}</div>')[m
+[32m+[m[32m    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>[m
+[32m+[m[32m<body style="margin:0;padding:16px;background:#f5f7fa;font-family:Arial,sans-serif;color:#172033;font-size:14px">[m
+[32m+[m[32m<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">[m
+[32m+[m[32m<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:680px;background:#ffffff;border:1px solid #dce2e8;border-radius:16px;overflow:hidden">[m
+[32m+[m[32m<tr><td style="background:#e8f0f8;padding:18px 20px;color:#204d76"><span style="font-size:22px;font-weight:700">&#9825; MediSlot</span><div style="font-size:12px;margin-top:4px">Appointment Services</div></td></tr>[m
+[32m+[m[32m<tr><td style="padding:22px 20px"><span style="display:inline-block;background:{tint};color:{color};border-radius:12px;padding:5px 9px;font-size:12px;font-weight:700">{escape(heading)}</span>[m
+[32m+[m[32m<h1 style="font-size:20px;margin:18px 0 10px">{escape(lines[0])}</h1><p style="line-height:1.6">{escape(lines[9])}</p>[m
+[32m+[m[32m{''.join(chunks)}<p style="margin-top:24px">Regards,</p><p style="font-weight:600">The MediSlot Team</p></td></tr>[m
+[32m+[m[32m<tr><td align="center" style="border-top:1px solid #e5e7eb;padding:16px;color:#64748b;font-size:12px">Automated notification | Please do not reply.</td></tr>[m
+[32m+[m[32m</table></td></tr></table></body></html>"""[m
+ [m
+ [m
+ def send(event_key, detail_type, rtype, rid, detail):[m
+[32m+[m[32m    sent = send_channel(event_key, detail_type, rtype, rid, detail)[m
+[32m+[m[32m    address = os.environ.get("PATIENT_NOTIFICATION_EMAIL" if rtype == "patient" else "DOCTOR_NOTIFICATION_EMAIL")[m
+[32m+[m[32m    if address:[m
+[32m+[m[32m        sent = send_channel(event_key, detail_type, rtype, rid, detail, address) or sent[m
+[32m+[m[32m    return sent[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef send_channel(event_key, detail_type, rtype, rid, detail, address=None):[m
+     """Returns True when sent, False when it was a duplicate."""[m
+[31m-    key = f"{event_key}#{rtype}#{rid}"[m
+[32m+[m[32m    key = f"{event_key}#{rtype}#{rid}" + ("#ses" if address else "")[m
+     try:[m
+         dispatch_log().put_item([m
+             Item={"dispatch_key": key, "event_type": detail_type, "created_at": int(time.time()),[m
+[36m@@ -124,20 +245,27 @@[m [mdef send(event_key, detail_type, rtype, rid, detail):[m
+         raise[m
+     subject, text, email_body = compose(detail_type, rtype, detail)[m
+     try:[m
+[31m-        sns().publish([m
+[31m-            TopicArn=os.environ["PATIENT_TOPIC_ARN" if rtype == "patient" else "DOCTOR_TOPIC_ARN"],[m
+[31m-            Subject=subject[:100],[m
+[31m-            MessageStructure="json",[m
+[31m-            Message=json.dumps({[m
+[31m-                "default": json.dumps({"event": detail_type, "recipient": rtype, "recipient_id": rid, "text": text,[m
+[31m-                                       "detail": detail}, default=str),[m
+[31m-                "email": email_body}),[m
+[31m-            MessageAttributes={"event_type": {"DataType": "String", "StringValue": detail_type},[m
+[31m-                               "recipient_id": {"DataType": "String", "StringValue": str(rid)}})[m
+[32m+[m[32m        if address:[m
+[32m+[m[32m            ses().send_email(Source=os.environ["SES_SENDER_EMAIL"], Destination={"ToAddresses": [address]},[m
+[32m+[m[32m                             Message={"Subject": {"Data": subject, "Charset": "UTF-8"},[m
+[32m+[m[32m                                      "Body": {"Text": {"Data": email_body, "Charset": "UTF-8"},[m
+[32m+[m[32m                                               "Html": {"Data": html_email(detail_type, rtype, detail, email_body), "Charset": "UTF-8"}}})[m
+[32m+[m[32m        else:[m
+[32m+[m[32m            sns().publish([m
+[32m+[m[32m                TopicArn=os.environ["PATIENT_TOPIC_ARN" if rtype == "patient" else "DOCTOR_TOPIC_ARN"],[m
+[32m+[m[32m                Subject=subject[:100],[m
+[32m+[m[32m                MessageStructure="json",[m
+[32m+[m[32m                Message=json.dumps({[m
+[32m+[m[32m                    "default": json.dumps({"event": detail_type, "recipient": rtype, "recipient_id": rid, "text": text,[m
+[32m+[m[32m                                           "detail": detail}, default=str),[m
+[32m+[m[32m                    "email": email_body}),[m
+[32m+[m[32m                MessageAttributes={"event_type": {"DataType": "String", "StringValue": detail_type},[m
+[32m+[m[32m                                   "recipient_id": {"DataType": "String", "StringValue": str(rid)}})[m
+     except Exception:[m
+         dispatch_log().delete_item(Key={"dispatch_key": key})  # let the retry send it[m
+         raise[m
+[31m-    metric("NotificationsDispatched")[m
+[32m+[m[32m    if not address:[m
+[32m+[m[32m        metric("NotificationsDispatched")[m
+     logger.info("Notification sent: event=%s recipient=%s#%s key=%s", detail_type, rtype, rid, key)[m
+     return True[m
+ [m
+[1mdiff --git a/lambdas/scheduled_jobs/lambda_function.py b/lambdas/scheduled_jobs/lambda_function.py[m
+[1mindex 4b9b43c..ca7af9a 100644[m
+[1m--- a/lambdas/scheduled_jobs/lambda_function.py[m
+[1m+++ b/lambdas/scheduled_jobs/lambda_function.py[m
+[36m@@ -74,7 +74,47 @@[m [mclass DispatchLog:[m
+         self.t.delete_item(Key={"dispatch_key": key})[m
+ [m
+ [m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef notification_details(detail):[m
+[32m+[m[32m    """Best-effort read-only enrichment; never block the original event."""[m
+[32m+[m[32m    conn = None[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        conn = dbconn(config())[m
+[32m+[m[32m        cur = conn.cursor()[m
+[32m+[m[32m        slot_id = detail.get("new_slot_id") or detail.get("slot_id")[m
+[32m+[m[32m        if slot_id is None:[m
+[32m+[m[32m            cur.execute("SELECT slot_id FROM appointments WHERE appointment_id = %s", (detail.get("appointment_id"),))[m
+[32m+[m[32m            row = cur.fetchone()[m
+[32m+[m[32m            slot_id = row["slot_id"] if row else None[m
+[32m+[m[32m        cur.execute("SELECT pt.full_name AS patient_name, dp.full_name AS doctor_name, dp.specialization, "[m
+[32m+[m[32m                    "c.name AS consultation_type, s.slot_start, s.slot_end "[m
+[32m+[m[32m                    "FROM appointment_slots s JOIN consultation_catalogue c ON c.consultation_type_id=s.consultation_type_id "[m
+[32m+[m[32m                    "LEFT JOIN doctor_profiles dp ON dp.user_id=s.doctor_id "[m
+[32m+[m[32m                    "LEFT JOIN patients pt ON pt.patient_id=%s WHERE s.slot_id=%s", (detail.get("patient_id"), slot_id))[m
+[32m+[m[32m        data = cur.fetchone() or {}[m
+[32m+[m[32m        for key in ("slot_start", "slot_end"):[m
+[32m+[m[32m            if data.get(key):[m
+[32m+[m[32m                data[key] = data[key].isoformat() + "Z"[m
+[32m+[m[32m        if detail.get("old_slot_id"):[m
+[32m+[m[32m            cur.execute("SELECT slot_end FROM appointment_slots WHERE slot_id=%s", (detail["old_slot_id"],))[m
+[32m+[m[32m            old = cur.fetchone()[m
+[32m+[m[32m            if old and old.get("slot_end"):[m
+[32m+[m[32m                data["old_end"] = old["slot_end"].isoformat() + "Z"[m
+[32m+[m[32m        return {**detail, "email_details": data}[m
+[32m+[m[32m    except Exception:[m
+[32m+[m[32m        logger.exception("Notification detail enrichment failed")[m
+[32m+[m[32m        return detail[m
+[32m+[m[32m    finally:[m
+[32m+[m[32m        if conn is not None:[m
+[32m+[m[32m            try:[m
+[32m+[m[32m                conn.close()[m
+[32m+[m[32m            except Exception:[m
+[32m+[m[32m                pass[m
+[32m+[m
+[32m+[m
+ def publish(detail):[m
+[32m+[m[32m    detail = notification_details(detail)[m
+     import boto3[m
+     out = boto3.client("events").put_events(Entries=[{[m
+         "Source": "medislot.jobs", "DetailType": "ReminderDue", "Detail": json.dumps(detail, default=str),[m
+[1mdiff --git a/lambdas/waitlist/lambda_function.py b/lambdas/waitlist/lambda_function.py[m
+[1mindex 8694ce1..b55467d 100644[m
+[1m--- a/lambdas/waitlist/lambda_function.py[m
+[1m+++ b/lambdas/waitlist/lambda_function.py[m
+[36m@@ -85,10 +85,51 @@[m [mclass Metrics:[m
+             "Environment": ENV, name: value}))[m
+ [m
+ [m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef notification_details(detail):[m
+[32m+[m[32m    """Best-effort read-only enrichment; never block the original event."""[m
+[32m+[m[32m    conn = None[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        conn = dbconn(config())[m
+[32m+[m[32m        cur = conn.cursor()[m
+[32m+[m[32m        slot_id = detail.get("new_slot_id") or detail.get("slot_id")[m
+[32m+[m[32m        if slot_id is None:[m
+[32m+[m[32m            cur.execute("SELECT slot_id FROM appointments WHERE appointment_id = %s", (detail.get("appointment_id"),))[m
+[32m+[m[32m            row = cur.fetchone()[m
+[32m+[m[32m            slot_id = row["slot_id"] if row else None[m
+[32m+[m[32m        cur.execute("SELECT pt.full_name AS patient_name, dp.full_name AS doctor_name, dp.specialization, "[m
+[32m+[m[32m                    "c.name AS consultation_type, s.slot_start, s.slot_end "[m
+[32m+[m[32m                    "FROM appointment_slots s JOIN consultation_catalogue c ON c.consultation_type_id=s.consultation_type_id "[m
+[32m+[m[32m                    "LEFT JOIN doctor_profiles dp ON dp.user_id=s.doctor_id "[m
+[32m+[m[32m                    "LEFT JOIN patients pt ON pt.patient_id=%s WHERE s.slot_id=%s", (detail.get("patient_id"), slot_id))[m
+[32m+[m[32m        data = cur.fetchone() or {}[m
+[32m+[m[32m        for key in ("slot_start", "slot_end"):[m
+[32m+[m[32m            if data.get(key):[m
+[32m+[m[32m                data[key] = data[key].isoformat() + "Z"[m
+[32m+[m[32m        if detail.get("old_slot_id"):[m
+[32m+[m[32m            cur.execute("SELECT slot_end FROM appointment_slots WHERE slot_id=%s", (detail["old_slot_id"],))[m
+[32m+[m[32m            old = cur.fetchone()[m
+[32m+[m[32m            if old and old.get("slot_end"):[m
+[32m+[m[32m                data["old_end"] = old["slot_end"].isoformat() + "Z"[m
+[32m+[m[32m        return {**detail, "email_details": data}[m
+[32m+[m[32m    except Exception:[m
+[32m+[m[32m        logger.exception("Notification detail enrichment failed")[m
+[32m+[m[32m        return detail[m
+[32m+[m[32m    finally:[m
+[32m+[m[32m        if conn is not None:[m
+[32m+[m[32m            try:[m
+[32m+[m[32m                conn.close()[m
+[32m+[m[32m            except Exception:[m
+[32m+[m[32m                pass[m
+[32m+[m
+[32m+[m
+ class Events:[m
+     cid = None[m
+ [m
+     def publish(self, detail_type, detail):[m
+[32m+[m[32m        if detail_type in ("AppointmentBooked", "AppointmentRescheduled", "AppointmentCancelled", "WaitlistOfferIssued", "WaitlistOfferExpired"):[m
+[32m+[m[32m            detail = notification_details(detail)[m
+         try:[m
+             import boto3[m
+             if not hasattr(self, "_c"):[m

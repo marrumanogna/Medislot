@@ -6,6 +6,7 @@ BEFORE publishing. A redelivered SQS message or a second dispatcher run hits the
 If SNS fails the log row is deleted and the message returns to the queue (then the DLQ after retries).
 """
 
+from html import escape
 import json
 import logging
 import os
@@ -20,13 +21,19 @@ logger.setLevel(logging.INFO)
 ENV = os.environ.get("ENVIRONMENT", "dev")
 LOG_TTL = 30 * 24 * 3600
 
-_sns = _log = None
+_sns = _log = _ses = None
 
 
 def sns():
     global _sns
     _sns = _sns or boto3.client("sns")
     return _sns
+
+
+def ses():
+    global _ses
+    _ses = _ses or boto3.client("ses")
+    return _ses
 
 
 def dispatch_log():
@@ -125,40 +132,107 @@ def compose(detail_type, rtype, d):
     if detail_type == "ReminderDue" and d.get("hours_before"):
         heading = f"{d['hours_before']}-hour appointment reminder"
     separator = "--------------------------------------------------"
-    lines = [f"Hello,", "",
-         separator, "MEDISLOT | Appointment Services", separator, "",
-         heading.upper(),
-         f"Status: {status}", "", lead, "",
-         "CONSULTATION DETAILS",
-         separator,
-         f"Patient name       : {field('patient_name')}",
-         f"Doctor name        : {field('doctor_name')}",
-         f"Specialization     : {field('specialization')}",
-         f"Consultation type  : {field('consultation_type')}", "",
-         "APPOINTMENT SCHEDULE", separator]
+    recipient_name = data.get('patient_name' if patient else 'doctor_name') or ('Patient' if patient else 'Doctor')
+    lines = [f"Hello {recipient_name},", "", separator, "MEDISLOT | Appointment Services", separator,
+             "", heading.upper(), f"Status: {status}", "", lead, "",
+             "CONSULTATION DETAILS", separator,
+             f"Patient name: {field('patient_name')}",
+             f"Doctor name: {field('doctor_name')}",
+             f"Specialization: {field('specialization')}",
+             f"Consultation type: {field('consultation_type')}", "",
+             "APPOINTMENT SCHEDULE", separator]
     if detail_type == "AppointmentRescheduled":
-        lines.extend([f"Previous start     : {date_time('old_start')}", f"Previous end       : {date_time('old_end')}", "", "UPDATED SCHEDULE"])
-    lines.extend([f"Start time         : {date_time('slot_start')}", f"End time           : {date_time('slot_end')}"])
+        lines.extend([f"Previous start: {date_time('old_start')}", f"Previous end: {date_time('old_end')}", "", "UPDATED SCHEDULE", separator])
+    lines.extend([f"Start time: {date_time('slot_start')}", f"End time: {date_time('slot_end')}"])
     if detail_type == "AppointmentBooked" and d.get("fee") is not None:
-        lines.extend(["", "BOOKING DETAILS", separator, f"Consultation fee   : {d['fee']}"])
+        lines.extend(["", "BOOKING DETAILS", separator, f"Consultation fee: {d['fee']}"])
     if detail_type == "AppointmentCancelled":
-        lines.extend(["", "CANCELLATION DETAILS", separator, "Cancelled by       : " + ("Doctor" if d.get("status") == "CANCELLED_BY_DOCTOR" else "Patient")])
+        lines.extend(["", "CANCELLATION DETAILS", separator, "Cancelled by: " + ("Doctor" if d.get("status") == "CANCELLED_BY_DOCTOR" else "Patient")])
         if d.get("reason"):
-            lines.append(f"Reason             : {d['reason']}")
+            lines.append(f"Reason: {d['reason']}")
         if patient and d.get("refund_amount") is not None:
-            lines.extend([f"Refund amount      : {d['refund_amount']}", f"Refund percentage  : {d.get('refund_percent')}%"])
+            lines.extend([f"Refund amount: {d['refund_amount']}", f"Refund percentage: {d.get('refund_percent')}%"])
     if detail_type == "WaitlistOfferIssued":
-        lines.extend(["", "RESERVATION DETAILS", separator, f"Accept before      : {date_time('expires_at')}", "Your seat is held temporarily; booking is not yet confirmed."])
+        lines.extend(["", "RESERVATION DETAILS", separator, f"Accept before: {date_time('expires_at')}", "Your seat is held temporarily; booking is not yet confirmed."])
     if detail_type == "WaitlistOfferExpired":
         lines.extend(["", "RESERVATION DETAILS", separator, "The reservation is no longer available."])
-    lines.extend(["", "NEXT STEPS", separator, action, "", "Regards,", "The MediSlot Team", "", separator, "Automated notification | please do not reply."])
+    lines.extend(["", "NEXT STEPS", separator, action, "", "Regards,", "The MediSlot Team", "", separator, "Automated notification | Please do not reply.", separator])
     body = "\n".join(lines)
     return f"MediSlot: {title}", text, body
 
 
+def html_email(detail_type, rtype, detail, body):
+    """Render the same approved plain-text content as email-safe HTML."""
+    lines = body.splitlines()
+    heading = lines[6]
+    status = lines[7].removeprefix("Status: ")
+    color, tint = {
+        "CONFIRMED": ("#166534", "#dcfce7"),
+        "CANCELLED": ("#b91c1c", "#fee2e2"),
+        "OFFER EXPIRED": ("#b91c1c", "#fee2e2"),
+        "ACTION REQUIRED": ("#92400e", "#fef3c7"),
+        "RESCHEDULED": ("#1d4ed8", "#dbeafe"),
+        "UPCOMING": ("#1d4ed8", "#dbeafe"),
+    }.get(status, ("#334155", "#e2e8f0"))
+    if detail_type == "ReminderDue" and str(detail.get("hours_before")) == "2":
+        color, tint = "#92400e", "#fef3c7"
+    sections = []
+    current = None
+    headings = {"CONSULTATION DETAILS", "APPOINTMENT SCHEDULE", "UPDATED SCHEDULE",
+                "BOOKING DETAILS", "CANCELLATION DETAILS", "RESERVATION DETAILS", "NEXT STEPS"}
+    for line in lines[10:]:
+        if line == "Regards,":
+            break
+        if line in headings:
+            current = (line, [])
+            sections.append(current)
+        elif current and line and not line.startswith("-----"):
+            current[1].append(line)
+    def row(label, value):
+        return (f'<tr><td style="padding:7px 0;color:#64748b;font-size:14px;vertical-align:top">{escape(label)}</td>'
+                f'<td align="right" style="padding:7px 0 7px 12px;color:#172033;font-size:14px;font-weight:600;overflow-wrap:anywhere">{escape(value)}</td></tr>')
+    chunks = []
+    for name, values in sections:
+        rows, notes = [], []
+        for value in values:
+            if ": " in value and name != "NEXT STEPS":
+                label, val = value.split(": ", 1)
+                if label.startswith("Refund "):
+                    continue
+                rows.append(row(label, val))
+            else:
+                notes.append(f'<p style="margin:8px 0;line-height:1.6">{escape(value)}</p>')
+        title = "What's next?" if name == "NEXT STEPS" else name.capitalize()
+        chunks.append(f'<h2 style="font-size:16px;margin:24px 0 8px;color:#172033">{escape(title)}</h2>'
+                      + ('<table role="presentation" width="100%" cellspacing="0" cellpadding="0">'+''.join(rows)+'</table>' if rows else '') + ''.join(notes))
+        if name == "CANCELLATION DETAILS" and rtype == "patient" and detail.get("refund_amount") is not None:
+            amount = escape(str(detail["refund_amount"]))
+            percent = detail.get("refund_percent")
+            pct = f'<p style="margin:8px 0 0">{escape(str(percent))}% refund</p>' if percent is not None else ''
+            chunks.append(f'<div style="margin:16px 0;padding:16px;border:1px solid #cce4d4;border-radius:12px;color:#166534"><div style="font-size:13px;font-weight:600">REFUND DETAILS</div><div style="font-size:24px;font-weight:700;margin-top:6px">{amount}</div>{pct}</div>')
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:16px;background:#f5f7fa;font-family:Arial,sans-serif;color:#172033;font-size:14px">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:680px;background:#ffffff;border:1px solid #dce2e8;border-radius:16px;overflow:hidden">
+<tr><td style="background:#e8f0f8;padding:18px 20px;color:#204d76"><span style="font-size:22px;font-weight:700">&#9825; MediSlot</span><div style="font-size:12px;margin-top:4px">Appointment Services</div></td></tr>
+<tr><td style="padding:22px 20px"><span style="display:inline-block;background:{tint};color:{color};border-radius:12px;padding:5px 9px;font-size:12px;font-weight:700">{escape(heading)}</span>
+<h1 style="font-size:20px;margin:18px 0 10px">{escape(lines[0])}</h1><p style="line-height:1.6">{escape(lines[9])}</p>
+{''.join(chunks)}<p style="margin-top:24px">Regards,</p><p style="font-weight:600">The MediSlot Team</p></td></tr>
+<tr><td align="center" style="border-top:1px solid #e5e7eb;padding:16px;color:#64748b;font-size:12px">Automated notification | Please do not reply.</td></tr>
+</table></td></tr></table></body></html>"""
+
+
 def send(event_key, detail_type, rtype, rid, detail):
+    sent = send_channel(event_key, detail_type, rtype, rid, detail)
+    address = os.environ.get("PATIENT_NOTIFICATION_EMAIL" if rtype == "patient" else "DOCTOR_NOTIFICATION_EMAIL")
+    if address:
+        sent = send_channel(event_key, detail_type, rtype, rid, detail, address) or sent
+    return sent
+
+
+def send_channel(event_key, detail_type, rtype, rid, detail, address=None):
     """Returns True when sent, False when it was a duplicate."""
-    key = f"{event_key}#{rtype}#{rid}"
+    key = f"{event_key}#{rtype}#{rid}" + ("#ses" if address else "")
     try:
         dispatch_log().put_item(
             Item={"dispatch_key": key, "event_type": detail_type, "created_at": int(time.time()),
@@ -171,20 +245,27 @@ def send(event_key, detail_type, rtype, rid, detail):
         raise
     subject, text, email_body = compose(detail_type, rtype, detail)
     try:
-        sns().publish(
-            TopicArn=os.environ["PATIENT_TOPIC_ARN" if rtype == "patient" else "DOCTOR_TOPIC_ARN"],
-            Subject=subject[:100],
-            MessageStructure="json",
-            Message=json.dumps({
-                "default": json.dumps({"event": detail_type, "recipient": rtype, "recipient_id": rid, "text": text,
-                                       "detail": detail}, default=str),
-                "email": email_body}),
-            MessageAttributes={"event_type": {"DataType": "String", "StringValue": detail_type},
-                               "recipient_id": {"DataType": "String", "StringValue": str(rid)}})
+        if address:
+            ses().send_email(Source=os.environ["SES_SENDER_EMAIL"], Destination={"ToAddresses": [address]},
+                             Message={"Subject": {"Data": subject, "Charset": "UTF-8"},
+                                      "Body": {"Text": {"Data": email_body, "Charset": "UTF-8"},
+                                               "Html": {"Data": html_email(detail_type, rtype, detail, email_body), "Charset": "UTF-8"}}})
+        else:
+            sns().publish(
+                TopicArn=os.environ["PATIENT_TOPIC_ARN" if rtype == "patient" else "DOCTOR_TOPIC_ARN"],
+                Subject=subject[:100],
+                MessageStructure="json",
+                Message=json.dumps({
+                    "default": json.dumps({"event": detail_type, "recipient": rtype, "recipient_id": rid, "text": text,
+                                           "detail": detail}, default=str),
+                    "email": email_body}),
+                MessageAttributes={"event_type": {"DataType": "String", "StringValue": detail_type},
+                                   "recipient_id": {"DataType": "String", "StringValue": str(rid)}})
     except Exception:
         dispatch_log().delete_item(Key={"dispatch_key": key})  # let the retry send it
         raise
-    metric("NotificationsDispatched")
+    if not address:
+        metric("NotificationsDispatched")
     logger.info("Notification sent: event=%s recipient=%s#%s key=%s", detail_type, rtype, rid, key)
     return True
 
