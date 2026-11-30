@@ -76,6 +76,8 @@ class DispatchLog:
 
 def publish(detail):
     import boto3
+    from common import enrich_notification
+    detail = enrich_notification(detail)
     out = boto3.client("events").put_events(Entries=[{
         "Source": "medislot.jobs", "DetailType": "ReminderDue", "Detail": json.dumps(detail, default=str),
         "EventBusName": "default"}])

@@ -462,6 +462,27 @@ def publish_schedule(cur, doctor_id, payload):
         unlock_schedule(cur, lock_name)
 
 
+def publish_all(cur, doctor_id):
+    """Publish every future DRAFT day in one call. A day that cannot be published (overlap, missing type)
+    is skipped and reported instead of silently dropped, so the other days still go live."""
+    cur.execute("SELECT slot_start FROM appointment_slots WHERE doctor_id = %s AND status = 'DRAFT' "
+                "AND slot_start >= %s ORDER BY slot_start", (doctor_id, datetime.utcnow()))
+    shift = timedelta(hours=5, minutes=30)
+    days = sorted({(r["slot_start"] + shift).date() for r in cur.fetchall()})
+    if not days:
+        raise APIError(400, "There are no DRAFT slots to publish")
+    published, skipped = 0, []
+    for day in days:
+        try:
+            published += publish_schedule(cur, doctor_id, {"date": day.isoformat()})["slots_published"]
+        except APIError as exc:
+            skipped.append({"date": day.isoformat(), "reason": exc.message})
+            logger.warning("Publish skipped: doctor_id=%s date=%s reason=%s", doctor_id, day, exc.message)
+    logger.info("Publish all finished: doctor_id=%s days=%s published=%s skipped=%s", doctor_id, len(days), published, len(skipped))
+    return {"message": "Drafts published", "slots_published": published, "days_published": len(days) - len(skipped),
+            "days_skipped": skipped, "status": "AVAILABLE"}
+
+
 def clear_future_drafts(cur, doctor_id):
     """Delete future DRAFT slots on days that hold no published/booked slot, so they can be regenerated."""
     shift = timedelta(hours=5, minutes=30)
@@ -559,7 +580,8 @@ def handler(event, context):
             if method == "POST":
                 action = str(payload.get("action", "create")).lower()
                 if action == "publish":
-                    result = publish_schedule(cur, doctor_id, payload)
+                    result = (publish_all(cur, doctor_id) if (payload.get("all") or not payload.get("date"))
+                              else publish_schedule(cur, doctor_id, payload))
                     status_code = 200
                 elif action == "create":
                     result = create_draft(cur, doctor_id, payload)
