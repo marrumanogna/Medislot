@@ -450,8 +450,6 @@ jobs:
             "ArtifactBucket=medislot-${ENVIRONMENT}-artifacts-${BUCKET_SUFFIX}-${ACCOUNT}" \
             "ArtifactPrefix=lambda/${GITHUB_SHA}" \
             "DoctorPhotosBucketName=medislot-${ENVIRONMENT}-doctor-photos-r20261126-01-${ACCOUNT}-${AWS_REGION}" \
-            "PatientNotificationEmail=${NOTIFY_PATIENT_EMAIL:-}" \
-            "DoctorNotificationEmail=${NOTIFY_DOCTOR_EMAIL:-}" \
             "NotificationSenderEmail=${NOTIFY_SENDER_EMAIL:-}"
       - name: Deploy Dashboard stack
         shell: bash

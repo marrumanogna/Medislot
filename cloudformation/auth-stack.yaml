@@ -1,24 +1,12 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: MediSlot custom authentication API, JWT authorizer, least-privilege per-function roles.
 Parameters:
-  PatientNotificationEmail:
-    Type: String
-    Default: ''
-    AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
-    ConstraintDescription: Must be empty or a valid e-mail address.
-    Description: DEPRECATED, ignored. Notifications now go straight to each patient/doctor e-mail address.
   NotificationSenderEmail:
     Type: String
     Default: ''
-    AllowedPattern: '^$|^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'
-    ConstraintDescription: Must be empty or a valid e-mail address.
-    Description: SES-verified From address for patient/doctor notification e-mails (GitHub secret NOTIFY_SENDER_EMAIL). Empty = fall back to the SNS topics.
-  DoctorNotificationEmail:
-    Type: String
-    Default: ''
     AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
     ConstraintDescription: Must be empty or a valid e-mail address.
-    Description: DEPRECATED, ignored. Notifications now go straight to each patient/doctor e-mail address.
+    Description: SES-verified From address for patient/doctor notification e-mails (GitHub secret NOTIFY_SENDER_EMAIL). Empty = fall back to the SNS topics.
   Environment:
     Type: String
     Default: dev
@@ -26,10 +14,6 @@ Parameters:
   ArtifactBucket: {Type: String}
   ArtifactPrefix: {Type: String}
   DoctorPhotosBucketName: {Type: String}
-
-Conditions:
-  HasPatientEmail: !Not [!Equals [!Ref PatientNotificationEmail, '']]
-  HasDoctorEmail: !Not [!Equals [!Ref DoctorNotificationEmail, '']]
 
 Resources:
   LambdaExecutionBasePolicy:
