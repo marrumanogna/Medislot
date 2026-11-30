@@ -6,7 +6,7 @@ Runs outside the VPC. Uses the event payload, DynamoDB and SNS.
 NotificationLog uses a conditional write to prevent duplicate dispatches.
 If SNS publishing fails, the log row is deleted so SQS can retry.
 """
-
+import html
 import json
 import logging
 import os
@@ -106,7 +106,7 @@ def when(value):
 
 
 def compose(detail_type, rtype, d):
-    """Return notification subject, summary and plain-text email body."""
+    """Return (subject, summary, plain-text body, HTML body)."""
 
     patient = rtype == "patient"
 
@@ -244,10 +244,42 @@ def compose(detail_type, rtype, d):
             for key, value in rows
         )
 
+    # Generate the HTML alternative alongside the plain-text email body.
+    esc = html.escape
+
+    html_rows = "".join(
+        f'<tr>'
+        f'<td style="padding:8px 12px;color:#555;width:38%">'
+        f'{esc(str(key))}</td>'
+        f'<td style="padding:8px 12px;color:#111">'
+        f'{esc(str(value))}</td>'
+        f'</tr>'
+        for key, value in rows
+    )
+
+    page = (
+        '<div style="font-family:Segoe UI,Arial,sans-serif;'
+        'font-size:15px;color:#222;max-width:640px">'
+        f'<h2 style="color:#0f2a3a">MediSlot: {esc(title)}</h2>'
+        f'<p>{esc(greeting)}</p>'
+        f'<p>{esc(lead)}</p>'
+        + (
+            f'<table style="width:100%;border-collapse:collapse;'
+            f'background:#eef3f8">{html_rows}</table>'
+            if html_rows else ""
+        )
+        + f'<p>{esc(closing)}</p>'
+        + '<p>Team MediSlot</p>'
+        + '<p style="color:#888;font-size:12px">'
+        + 'This is an automated message, please do not reply.'
+        + '</p></div>'
+    )
+
     return (
         subject or f"MediSlot: {title}",
         summary,
-        body
+        body,
+        page
     )
 
 
@@ -280,13 +312,18 @@ def send(event_key, detail_type, rtype, rid, detail):
 
         raise
 
-    subject, text, email_body = compose(
-        detail_type,
-        rtype,
-        detail
-    )
-
     try:
+        # compose() must be inside this try block. If formatting fails, remove
+        # the idempotency record so SQS can retry the notification.
+        subject, text, email_body, html_body = compose(
+            detail_type,
+            rtype,
+            detail
+        )
+
+        # SNS email subscriptions receive the plain-text email alternative.
+        # Include the HTML alternative in the default JSON payload for any
+        # downstream consumer that supports rich email rendering.
         sns().publish(
             TopicArn=os.environ[
                 "PATIENT_TOPIC_ARN"
@@ -301,6 +338,7 @@ def send(event_key, detail_type, rtype, rid, detail):
                     "recipient": rtype,
                     "recipient_id": rid,
                     "text": text,
+                    "html": html_body,
                     "detail": detail
                 }, default=str),
                 "email": email_body
@@ -318,6 +356,8 @@ def send(event_key, detail_type, rtype, rid, detail):
         )
 
     except Exception:
+        # Allow the next SQS delivery to retry instead of being discarded as
+        # a duplicate after a failed compose/publish attempt.
         dispatch_log().delete_item(
             Key={"dispatch_key": key}
         )
