@@ -64,14 +64,14 @@
       const body = $("#rs-body");
       body.innerHTML = '<div class="skeleton"></div><div class="skeleton" style="width:60%"></div>';
       rs.chosen = null; $("#rs-confirm").disabled = true; $("#rs-pick").textContent = "";
-      const to = addDays(rs.from, 6);
+      const to = addDays(rs.from, 13);
       const r = await api("GET", `${EP.doctors}/${rs.appt.doctor_id}/slots`, undefined, { from: rs.from, to });
-      const bar = `<div class="range-bar"><button class="btn btn-ghost btn-sm" type="button" data-range="-7">← Earlier</button><input class="input" id="rs-from" type="date" value="${esc(rs.from)}" min="${esc(isoDateIn(rsTz))}" aria-label="From date"><span class="muted">to ${esc(prettyDate(to, { weekday: undefined, year: undefined }))}</span><button class="btn btn-ghost btn-sm" type="button" data-range="7">Later →</button></div>`;
+      const bar = `<div class="range-bar"><button class="btn btn-ghost btn-sm" type="button" data-range="-14">← Earlier</button><input class="input" id="rs-from" type="date" value="${esc(rs.from)}" min="${esc(isoDateIn(rsTz))}" aria-label="From date"><span class="muted">to ${esc(prettyDate(to, { weekday: undefined, year: undefined }))}</span><button class="btn btn-ghost btn-sm" type="button" data-range="14">Later →</button></div>`;
       if (!r.ok) { body.innerHTML = bar + problem(r); return; }
       rs.slots = (r.data.items || []).filter((s) => s.seats_free > 0 && String(s.slot_id) !== String(rs.appt.slot_id));
       const byDay = {};
       rs.slots.forEach((s, i) => (byDay[s.date || s.slot_start.slice(0, 10)] ||= []).push([s, i]));
-      body.innerHTML = bar + (rs.slots.length ? Object.keys(byDay).sort().map((day) => `<div class="slot-day"><div class="slot-day-head"><strong>${esc(rsDay(day))}</strong></div><div class="slot-pick" role="group" aria-label="Slots on ${esc(rsDay(day))}">${byDay[day].map(([s, i]) => `<button type="button" data-s="${i}" aria-pressed="false" title="${esc(s.consultation_type)} · ${esc(s.duration_minutes)} min"><span>${esc(time12(s.slot_start.slice(11, 16)))}</span></button>`).join("")}</div></div>`).join("")
+      body.innerHTML = bar + (rs.slots.length ? Object.keys(byDay).sort().map((day) => `<div class="slot-day"><div class="slot-day-head"><strong>${esc(rsDay(day))}</strong></div><div class="slot-pick" role="group" aria-label="Slots on ${esc(rsDay(day))}">${byDay[day].map(([s, i]) => `<button type="button" data-s="${i}" aria-pressed="false" title="${esc(s.consultation_type)} · ${esc(s.duration_minutes)} min"><span>${esc(time12(s.slot_start.slice(11, 16)))}</span><small>${esc(s.consultation_type)}${s.fee ? " · " + esc(money(s.fee)) : ""}</small></button>`).join("")}</div></div>`).join("")
         : empty(ICON_CAL, "No free slots in this range", "Try the next week."));
     }
     const rsShift = (from) => { rs.from = from < isoDateIn(rsTz) ? isoDateIn(rsTz) : from; rsLoad(); };

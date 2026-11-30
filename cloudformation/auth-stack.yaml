@@ -6,13 +6,19 @@ Parameters:
     Default: ''
     AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
     ConstraintDescription: Must be empty or a valid e-mail address.
-    Description: Address subscribed to the patient notification topic (GitHub secret NOTIFY_PATIENT_EMAIL). Empty = no subscription.
+    Description: DEPRECATED, ignored. Notifications now go straight to each patient/doctor e-mail address.
+  NotificationSenderEmail:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'
+    ConstraintDescription: Must be empty or a valid e-mail address.
+    Description: SES-verified From address for patient/doctor notification e-mails (GitHub secret NOTIFY_SENDER_EMAIL). Empty = fall back to the SNS topics.
   DoctorNotificationEmail:
     Type: String
     Default: ''
     AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
     ConstraintDescription: Must be empty or a valid e-mail address.
-    Description: Address subscribed to the doctor notification topic (GitHub secret NOTIFY_DOCTOR_EMAIL). Empty = no subscription.
+    Description: DEPRECATED, ignored. Notifications now go straight to each patient/doctor e-mail address.
   Environment:
     Type: String
     Default: dev
@@ -1752,15 +1758,6 @@ Resources:
     Type: AWS::SNS::Topic
     Properties: {TopicName: !Sub 'medislot-${Environment}-doctor-notifications'}
 
-  PatientEmailSubscription:
-    Type: AWS::SNS::Subscription
-    Condition: HasPatientEmail
-    Properties: {TopicArn: !Ref PatientNotificationsTopic, Protocol: email, Endpoint: !Ref PatientNotificationEmail}
-  DoctorEmailSubscription:
-    Type: AWS::SNS::Subscription
-    Condition: HasDoctorEmail
-    Properties: {TopicArn: !Ref DoctorNotificationsTopic, Protocol: email, Endpoint: !Ref DoctorNotificationEmail}
-
   NotificationDLQ:
     Type: AWS::SQS::Queue
     Properties: {QueueName: !Sub 'medislot-${Environment}-notifications-dlq', MessageRetentionPeriod: 1209600}
@@ -1867,6 +1864,9 @@ Resources:
                 Action: [sns:Publish]
                 Resource: [!Ref PatientNotificationsTopic, !Ref DoctorNotificationsTopic]
               - Effect: Allow
+                Action: [ses:SendEmail]
+                Resource: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*'
+              - Effect: Allow
                 Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
                 Resource: !GetAtt NotificationQueue.Arn
   ScheduledJobsRole:
@@ -1961,6 +1961,7 @@ Resources:
           ENVIRONMENT: !Ref Environment
           PATIENT_TOPIC_ARN: !Ref PatientNotificationsTopic
           DOCTOR_TOPIC_ARN: !Ref DoctorNotificationsTopic
+          SES_SENDER: !Ref NotificationSenderEmail
   ScheduledJobsFunction:
     Type: AWS::Lambda::Function
     Properties:

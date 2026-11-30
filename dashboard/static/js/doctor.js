@@ -367,7 +367,7 @@
       const r = await api("POST", "doctor/slots", { action: "regenerate", days_ahead: 30 });
       if (!r.ok) { toast(errorMessage(r, "Could not save availability."), "error"); return; }
       const n = r.data.slots_created || 0;
-      if (n) toast(`Availability saved. ${n} draft slot${n === 1 ? "" : "s"} created. Review and publish them on the Schedule page.`);
+      if (n) toast(`Availability saved. ${n} draft slot${n === 1 ? "" : "s"} generated. Publish them on the Schedule page.`);
       else if (r.data.doctors_without_selected_types) toast("Tick at least one consultation type first (Consultation types page).", "error");
       else toast("Availability saved. No new slots were needed.");
     });
@@ -502,10 +502,10 @@
       load();
     });
     $("#pub-all").onclick = (e) => withBusy(e.currentTarget, async () => {
-      const dates = Array.from({ length: 15 }, (_, i) => addDays(today, i));
-      const rs = await Promise.all(dates.map((d) => api("POST", "doctor/slots", { action: "publish", date: d })));
-      const n = rs.reduce((a, r) => a + (r.ok ? (r.data.slots_published || 0) : 0), 0);
-      toast(n ? `Published ${n} slot${n === 1 ? "" : "s"}.` : "No draft slots to publish.");
+      const r = await api("POST", "doctor/slots", { action: "publish", all: true });
+      if (!r.ok) { toast(errorMessage(r, "No draft slots to publish."), r.status === 400 ? undefined : "error"); load(); return; }
+      const n = r.data.slots_published || 0, sk = (r.data.days_skipped || []).length;
+      toast(`Published ${n} slot${n === 1 ? "" : "s"}.` + (sk ? ` ${sk} day${sk === 1 ? "" : "s"} skipped: ${r.data.days_skipped[0].reason}` : ""), sk ? "error" : undefined);
       load();
     });
     load();
