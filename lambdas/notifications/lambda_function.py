@@ -109,7 +109,6 @@ def compose(detail_type, rtype, d):
         hours = d.get("hours_before")
         title = "Appointment reminder"
         lead = f"Your appointment starts in about {hours} hours." if hours else "Your appointment is coming up."
-<<<<<<< HEAD
     # Keep the original machine-readable notification text unchanged.
     text = lead + (" " + " | ".join(f"{k}: {v}" for k, v in rows) if rows else "")
 
@@ -221,18 +220,6 @@ def html_email(detail_type, rtype, detail, body):
 {''.join(chunks)}<p style="margin-top:24px">Regards,</p><p style="font-weight:600">The MediSlot Team</p></td></tr>
 <tr><td align="center" style="border-top:1px solid #e5e7eb;padding:16px;color:#64748b;font-size:12px">Automated notification | Please do not reply.</td></tr>
 </table></td></tr></table></body></html>"""
-=======
-    labels = {"Appointment": "Appointment ID", "When": "Date & time", "Offer": "Offer ID"}
-    line = "-" * 40
-    drows = [(labels.get(k, k), v) for k, v in rows]
-    width = max([len(k) for k, _ in drows] or [0])
-    details = "\n".join(f"  {k.ljust(width)} : {v}" for k, v in drows)
-    body = (f"MediSlot | Appointment Services\n{'=' * 40}\n\n[ {title.upper()} ]\n\nHello,\n\n{lead}\n\n"
-            + (f"APPOINTMENT DETAILS\n{line}\n{details}\n{line}\n\n" if details else "")
-            + (f"{closing}\n\n" if closing else "")
-            + f"Regards,\nThe MediSlot Team\n\n{'=' * 40}\nAutomated notification | Please do not reply.")
-    return f"MediSlot: {title}", lead + (" " + " | ".join(f"{k}: {v}" for k, v in rows) if rows else ""), body
->>>>>>> 746825d (Update notification email format)
 
 
 def send(event_key, detail_type, rtype, rid, detail):
