@@ -76,7 +76,10 @@ def when(value):
         return str(value)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
+    local = dt.astimezone(IST)
+    offset = local.strftime("%z")
+    offset = f"{offset[:3]}:{offset[3:]}"
+    return local.strftime("%a %d %b %Y, %I:%M %p") + f" (UTC{offset})"
 
 
 def compose(detail_type, rtype, d):
@@ -142,9 +145,14 @@ def compose(detail_type, rtype, d):
             + '<p>Open MediSlot to manage your appointment.</p><p>Team MediSlot</p>'
             '<p style="color:#888;font-size:12px">This is an automated message, please do not reply.</p></div>')
     details = "\n".join(f"  {k}: {v}" for k, v in rows)
-    plain = f"{greeting}\n\n{lead}\n" + (f"\n{details}\n" if details else "") + (f"\n{closing}\n" if closing else "") + \
-        "\nOpen MediSlot to manage your appointment.\nTeam MediSlot"
-    subject = f"MediSlot {title[0].lower() + title[1:] if title.startswith('Appointment') else title}"
+    plain = (
+        f"{greeting}\n\n{lead}\n"
+        + (f"\n{details}\n" if details else "")
+        + (f"\n{closing}\n" if closing else "")
+        + "\nOpen MediSlot to manage your appointment.\nTeam MediSlot"
+        + "\n\nThis is an automated message, please do not reply."
+    )
+    subject = f"MediSlot: {title}"
     return subject, lead + (" " + " | ".join(f"{k}: {v}" for k, v in rows) if rows else ""), plain, page
 
 
