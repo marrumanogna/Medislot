@@ -1,6 +1,10 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: MediSlot custom authentication API, JWT authorizer, least-privilege per-function roles.
 Parameters:
+  SesSenderEmail:
+    Type: String
+    Default: ''
+    Description: Verified SES sender email address
   PatientNotificationEmail:
     Type: String
     Default: ''
@@ -24,6 +28,7 @@ Parameters:
 Conditions:
   HasPatientEmail: !Not [!Equals [!Ref PatientNotificationEmail, '']]
   HasDoctorEmail: !Not [!Equals [!Ref DoctorNotificationEmail, '']]
+  HasSesSender: !Not [!Equals [!Ref SesSenderEmail, '']]
 
 Resources:
   LambdaExecutionBasePolicy:
