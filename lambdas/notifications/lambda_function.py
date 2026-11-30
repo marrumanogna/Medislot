@@ -393,7 +393,14 @@ def handler(event, context):
 
             detail_type = msg.get("detail-type")
             detail = msg.get("detail") or {}
-
+            logger.info(
+                "Notification routing: event=%s patient_id_present=%s "
+                "doctor_id_present=%s detail_keys=%s",
+                detail_type,
+                detail.get("patient_id") is not None,
+                detail.get("doctor_id") is not None,
+                sorted(detail.keys())
+            )
             if detail_type == "ReminderDue":
                 event_key = (
                     f"{detail.get('appointment_id')}"
