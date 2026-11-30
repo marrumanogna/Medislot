@@ -125,14 +125,17 @@ def compose(detail_type, rtype, d):
     if detail_type == "ReminderDue" and d.get("hours_before"):
         heading = f"{d['hours_before']}-hour appointment reminder"
     separator = "--------------------------------------------------"
-    lines = [separator, "MEDISLOT | Appointment Services", separator, "", heading.upper(),
-             f"Status: {status}", "", f"Hello {data.get('patient_name' if patient else 'doctor_name') or ('Patient' if patient else 'Doctor')},", "", lead, "",
-             "CONSULTATION DETAILS", separator,
-             f"Patient name       : {field('patient_name')}",
-             f"Doctor name        : {field('doctor_name')}",
-             f"Specialization     : {field('specialization')}",
-             f"Consultation type  : {field('consultation_type')}", "",
-             "APPOINTMENT SCHEDULE", separator]
+    lines = [f"Hello,", "",
+         separator, "MEDISLOT | Appointment Services", separator, "",
+         heading.upper(),
+         f"Status: {status}", "", lead, "",
+         "CONSULTATION DETAILS",
+         separator,
+         f"Patient name       : {field('patient_name')}",
+         f"Doctor name        : {field('doctor_name')}",
+         f"Specialization     : {field('specialization')}",
+         f"Consultation type  : {field('consultation_type')}", "",
+         "APPOINTMENT SCHEDULE", separator]
     if detail_type == "AppointmentRescheduled":
         lines.extend([f"Previous start     : {date_time('old_start')}", f"Previous end       : {date_time('old_end')}", "", "UPDATED SCHEDULE"])
     lines.extend([f"Start time         : {date_time('slot_start')}", f"End time           : {date_time('slot_end')}"])
@@ -148,7 +151,7 @@ def compose(detail_type, rtype, d):
         lines.extend(["", "RESERVATION DETAILS", separator, f"Accept before      : {date_time('expires_at')}", "Your seat is held temporarily; booking is not yet confirmed."])
     if detail_type == "WaitlistOfferExpired":
         lines.extend(["", "RESERVATION DETAILS", separator, "The reservation is no longer available."])
-    lines.extend(["", "NEXT STEPS", separator, action, "", "Regards,", "The MediSlot Team", "", separator, "Automated notification | Please do not reply.", separator])
+    lines.extend(["", "NEXT STEPS", separator, action, "", "Regards,", "The MediSlot Team", "", separator, "Automated notification | please do not reply."])
     body = "\n".join(lines)
     return f"MediSlot: {title}", text, body
 
