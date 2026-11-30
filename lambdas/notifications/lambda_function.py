@@ -133,7 +133,7 @@ def compose(detail_type, rtype, d):
         heading = f"{d['hours_before']}-hour appointment reminder"
     separator = "--------------------------------------------------"
     recipient_name = data.get('patient_name' if patient else 'doctor_name') or ('Patient' if patient else 'Doctor')
-    lines = [f"Hello {recipient_name},", "", separator, "MEDISLOT | Appointment Services", separator,
+    lines = [f"Hello,", "", separator, "MEDISLOT | Appointment Services", separator,
              "", heading.upper(), f"Status: {status}", "", lead, "",
              "CONSULTATION DETAILS", separator,
              f"Patient name: {field('patient_name')}",
@@ -156,7 +156,7 @@ def compose(detail_type, rtype, d):
         lines.extend(["", "RESERVATION DETAILS", separator, f"Accept before: {date_time('expires_at')}", "Your seat is held temporarily; booking is not yet confirmed."])
     if detail_type == "WaitlistOfferExpired":
         lines.extend(["", "RESERVATION DETAILS", separator, "The reservation is no longer available."])
-    lines.extend(["", "NEXT STEPS", separator, action, "", "Regards,", "The MediSlot Team", "", separator, "Automated notification | Please do not reply.", separator])
+    lines.extend(["", "NEXT STEPS", separator, action, "", "Regards,", "The MediSlot Team", "", "Automated notification | please do not reply."])
     body = "\n".join(lines)
     return f"MediSlot: {title}", text, body
 
