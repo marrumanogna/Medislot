@@ -93,9 +93,6 @@ class Events:
             import boto3
             if not hasattr(self, "_c"):
                 self._c = boto3.client("events")
-            from common import NOTIFY_TYPES, enrich_notification
-            if detail_type in NOTIFY_TYPES:
-                detail = enrich_notification(detail)
             if self.cid:
                 detail = {**detail, "correlationId": self.cid}
             self._c.put_events(Entries=[{"Source": "medislot.waitlist", "DetailType": detail_type,

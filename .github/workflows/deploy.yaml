@@ -437,7 +437,6 @@ jobs:
         env:
           NOTIFY_PATIENT_EMAIL: ${{ secrets.NOTIFY_PATIENT_EMAIL }}
           NOTIFY_DOCTOR_EMAIL: ${{ secrets.NOTIFY_DOCTOR_EMAIL }}
-          NOTIFY_SENDER_EMAIL: ${{ secrets.NOTIFY_SENDER_EMAIL }}
         run: |
           set -euo pipefail
 
@@ -450,7 +449,8 @@ jobs:
             "ArtifactBucket=medislot-${ENVIRONMENT}-artifacts-${BUCKET_SUFFIX}-${ACCOUNT}" \
             "ArtifactPrefix=lambda/${GITHUB_SHA}" \
             "DoctorPhotosBucketName=medislot-${ENVIRONMENT}-doctor-photos-r20261126-01-${ACCOUNT}-${AWS_REGION}" \
-            "NotificationSenderEmail=${NOTIFY_SENDER_EMAIL:-}"
+            "PatientNotificationEmail=${NOTIFY_PATIENT_EMAIL:-}" \
+            "DoctorNotificationEmail=${NOTIFY_DOCTOR_EMAIL:-}"
       - name: Deploy Dashboard stack
         shell: bash
         run: |

@@ -45,7 +45,7 @@ def test_is_active_accepts_numbers_and_strings():
 
 def test_email_is_formatted_text():
     mod = load("notifications")
-    subject, text, body, page = mod.compose("AppointmentCancelled", "patient", {
+    subject, text, body = mod.compose("AppointmentCancelled", "patient", {
         "appointment_id": 7, "slot_start": "2026-12-01T10:00:00+05:30", "status": "CANCELLED_BY_DOCTOR",
         "refund_amount": "500.00", "refund_percent": 100})
     assert subject == "MediSlot: Appointment cancelled"

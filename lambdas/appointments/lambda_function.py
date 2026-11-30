@@ -201,9 +201,6 @@ class Events:
         self.cid = None  # correlation id of the request being served
 
     def publish(self, detail_type, detail):
-        from common import NOTIFY_TYPES, enrich_notification
-        if detail_type in NOTIFY_TYPES:
-            detail = enrich_notification(detail)
         if self.cid:
             detail = {**detail, "correlationId": self.cid}
         try:
