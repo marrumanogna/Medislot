@@ -77,7 +77,7 @@
       rs.slots = (r.data.items || []).filter((s) => s.seats_free > 0 && String(s.slot_id) !== String(rs.appt.slot_id));
       const byDay = {};
       rs.slots.forEach((s, i) => (byDay[s.date || s.slot_start.slice(0, 10)] ||= []).push([s, i]));
-      body.innerHTML = bar + (rs.slots.length ? Object.keys(byDay).sort().map((day) => `<div class="slot-day"><div class="slot-day-head"><strong>${esc(rsDay(day))}</strong></div><div class="slot-pick" role="group" aria-label="Slots on ${esc(rsDay(day))}">${byDay[day].map(([s, i]) => `<button type="button" data-s="${i}" aria-pressed="false" title="${esc(s.consultation_type)} · ${esc(s.duration_minutes)} min"><span>${esc(time12(s.slot_start.slice(11, 16)))}</span></button>`).join("")}</div></div>`).join("")
+      body.innerHTML = bar + (rs.slots.length ? Object.keys(byDay).sort().map((day) => `<div class="slot-day"><div class="slot-day-head"><strong>${esc(rsDay(day))}</strong></div><div class="slot-pick" role="group" aria-label="Slots on ${esc(rsDay(day))}">${byDay[day].map(([s, i]) => `<button type="button" data-s="${i}" aria-pressed="false" title="${esc(s.consultation_type)} · ${esc(s.duration_minutes)} min"><span>${esc(time12(s.slot_start.slice(11, 16)))}</span><small>${esc(s.consultation_type || "Consultation")}</small></button>`).join("")}</div></div>`).join("")
         : empty(ICON_CAL, "No free slots in this range", "Try the next week."));
     }
     const rsShift = (from) => { rs.from = from < isoDateIn(rsTz) ? isoDateIn(rsTz) : from; rsLoad(); };
@@ -87,7 +87,7 @@
       const b = e.target.closest("button[data-s]"); if (!b) return;
       rs.chosen = rs.slots[+b.dataset.s];
       rsDlg.querySelectorAll("[data-s]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-      $("#rs-pick").textContent = `Selected: ${fmtWhen(rs.chosen.slot_start)}`;
+      $("#rs-pick").textContent = `Selected: ${fmtWhen(rs.chosen.slot_start)} · ${rs.chosen.consultation_type || "Consultation"}`;
       $("#rs-confirm").disabled = false;
     };
     rsDlg.onchange = (e) => { if (e.target.id === "rs-from" && e.target.value) rsShift(e.target.value); };
@@ -226,7 +226,7 @@
         return `<div class="slot-day"><div class="slot-day-head"><strong>${esc(fmtDay(day))}</strong><span class="muted">${esc(d ? seatLabel(d.free_seats) : "")}</span></div>
           <div class="slot-pick" role="group" aria-label="Slots on ${esc(fmtDay(day))}">${byDay[day].map(([s, i]) =>
               `<button type="button" data-s="${i}" aria-pressed="false" title="${esc(s.consultation_type)} · ${esc(s.duration_minutes)} min · ${esc(money(s.fee))}">
-              <span>${esc(time12(s.slot_start.slice(11, 16)))}</span><small>${esc(seatLabel(s.seats_free))}</small></button>`).join("")}</div></div>`;
+              <span>${esc(time12(s.slot_start.slice(11, 16)))}</span><small>${esc(s.consultation_type || "Consultation")}</small><small>${esc(seatLabel(s.seats_free))}</small></button>`).join("")}</div></div>`;
       }).join("");
     };
 

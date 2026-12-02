@@ -915,7 +915,7 @@ dialog form, dialog .dlg { display: grid; }
 .range-bar .input { width: auto; }
 .slot-day { margin-top: 14px; }
 .slot-day-head { display: flex; justify-content: space-between; margin-bottom: 8px; }
-.slot-pick button { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 92px; }
+.slot-pick button { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 92px; max-width: 150px; }
 .slot-pick button small { font-weight: 500; font-size: 11.5px; color: var(--muted, #667085); }
 .slot-pick button:disabled { opacity: .5; cursor: not-allowed; }
 .slot-pick button:disabled:hover { border-color: var(--line-strong); }
