@@ -5,7 +5,13 @@
 (() => {
   const { api, toast, esc, $, errorMessage, time12, money, isoDateIn, addDays, prettyDate, withBusy, initials } = MS;
   const page = $("#page").dataset.page;
-  const EP = { doctors: "doctors", appointments: "appointments", profile: "patient/profile", refunds: "patient/refunds" };
+  const EP = {
+    doctors: "doctors",
+    appointments: "appointments",
+    profile: "patient/profile",
+    refunds: "patient/refunds",
+    waitlists: "patient/waitlists",
+  };
 
   const pick = (o, ...keys) => { for (const k of keys) if (o && o[k] != null && o[k] !== "") return o[k]; return null; };
   const listOf = (d) => (Array.isArray(d) ? d : d?.items || d?.doctors || d?.appointments || d?.slots || []);
@@ -219,7 +225,7 @@
         const d = data.days.find((x) => x.date === day);
         return `<div class="slot-day"><div class="slot-day-head"><strong>${esc(fmtDay(day))}</strong><span class="muted">${esc(d ? seatLabel(d.free_seats) : "")}</span></div>
           <div class="slot-pick" role="group" aria-label="Slots on ${esc(fmtDay(day))}">${byDay[day].map(([s, i]) =>
-            `<button type="button" data-s="${i}" aria-pressed="false" ${s.seats_free > 0 ? "" : "disabled"} title="${esc(s.consultation_type)} · ${esc(s.duration_minutes)} min · ${esc(money(s.fee))}">
+              `<button type="button" data-s="${i}" aria-pressed="false" title="${esc(s.consultation_type)} · ${esc(s.duration_minutes)} min · ${esc(money(s.fee))}">
               <span>${esc(time12(s.slot_start.slice(11, 16)))}</span><small>${esc(seatLabel(s.seats_free))}</small></button>`).join("")}</div></div>`;
       }).join("");
     };
@@ -262,7 +268,10 @@
       body.querySelectorAll("[data-s]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       const s = dlgState.chosen;
       $("#dd-pick").textContent = `Selected: ${fmtWhen(s.slot_start)} · ${s.consultation_type}`;
-      $("#dd-book").disabled = false; $("#dd-book").textContent = "Book this slot"; $("#dd-book").title = "";
+      const full = Number(s.seats_free) <= 0;
+      $("#dd-book").disabled = false;
+      $("#dd-book").textContent = full ? "Join waitlist" : "Book this slot";
+      $("#dd-book").title = full ? "Join the queue for this fully booked slot" : "";
     });
     body.addEventListener("change", (e) => {
       if (e.target.id !== "slot-from" || !e.target.value) return;
@@ -272,6 +281,16 @@
     });
     $("#dd-book").onclick = (e) => withBusy(e.currentTarget, async () => {
       const s = dlgState.chosen; if (!s) return;
+      if (Number(s.seats_free) <= 0) {
+        const r = await api("POST", `slots/${encodeURIComponent(s.slot_id)}/waitlist`);
+        if (r.ok) {
+          toast("You joined the waitlist.");
+          dlg.close();
+        } else {
+          toast(errorMessage(r, "Could not join this waitlist."), "error");
+        }
+        return;
+      }
       // One key per click on this slot: retries of the same click replay the same appointment.
       dlgState.keys ||= {}; const key = (dlgState.keys[s.slot_id] ||= (crypto.randomUUID ? crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(16).slice(2)}`));
       const r = await api("POST", EP.appointments, { slot_id: s.slot_id, idempotency_key: key });
@@ -369,6 +388,49 @@
       `${esc(when(f.slot_start))}${f.consultation_type ? " · " + esc(f.consultation_type) : ""} · ${esc(tier(f))} (${esc(f.percent)}%)<br><small class="muted">Refunded ${esc(day(f.created_at))}${f.reason ? " · " + esc(f.reason) : ""}</small>`,
       `<strong>${esc(money(f.amount))}</strong>`));
     el.insertAdjacentHTML("beforeend", `<p class="muted" style="margin:10px 24px">Total refunded: ${esc(money(r.data.total_refunded))}</p>`);
+  };
+
+  pages.waitlists = async () => {
+    const el = $("#wl-list");
+    const render = async () => {
+      const r = await api("GET", EP.waitlists);
+      if (!r.ok) { el.innerHTML = problem(r); return; }
+      const items = r.data.items || [];
+      if (!items.length) {
+        el.innerHTML = empty(ICON_CAL, "No active waitlists", "Find a full slot to join its waitlist.", '<a class="btn btn-primary btn-sm" href="/patient/doctors">Find a doctor</a>');
+        return;
+      }
+      el.innerHTML = `<div class="timeline">${items.map((item) => {
+        const offer = item.offer;
+        const status = String(item.status || "WAITING").replace(/_/g, " ");
+        const right = offer
+          ? `<button class="btn btn-teal btn-sm" type="button" data-wl-accept="${esc(offer.offer_id)}">Accept seat</button>`
+          : item.status === "WAITING"
+            ? `<button class="btn btn-ghost btn-sm" type="button" data-wl-leave="${esc(item.slot_id)}">Leave</button>`
+            : "";
+        return row(
+          item.doctor_name || "Waitlisted appointment",
+          `${esc(when(item.slot_start))}${item.consultation_type ? " · " + esc(item.consultation_type) : ""}<br><small class="muted">${item.position ? "Position " + item.position : esc(status)}</small>${offer ? "<br><small class=\"muted\">You have an exclusive hold. Accept before it expires.</small>" : ""}`,
+          right
+        );
+      }).join("")}</div>`;
+    };
+
+    await render();
+    el.addEventListener("click", async (e) => {
+      const accept = e.target.closest("button[data-wl-accept]");
+      if (accept) {
+        const r = await api("POST", `waitlist-offers/${encodeURIComponent(accept.dataset.wlAccept)}/accept`);
+        if (r.ok) { toast("Seat accepted and appointment booked."); await render(); }
+        else toast(errorMessage(r, "Could not accept this offer."), "error");
+      }
+      const leave = e.target.closest("button[data-wl-leave]");
+      if (leave) {
+        const r = await api("DELETE", `slots/${encodeURIComponent(leave.dataset.wlLeave)}/waitlist`);
+        if (r.ok) { toast("Left waitlist."); await render(); }
+        else toast(errorMessage(r, "Could not leave this waitlist."), "error");
+      }
+    });
   };
 
   (pages[page] || (() => {}))();

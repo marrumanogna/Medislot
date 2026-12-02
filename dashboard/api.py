@@ -48,7 +48,7 @@ def raw(method, path, *, json=None, params=None, token=None, headers=None):
     hdrs = {"Accept": "application/json"}
 
     if token:
-        hdrs["Authorization"] = f"Bearer {token}"
+        hdrs["Authorization"] = "Bearer " + token
 
     if headers:
         hdrs.update(headers)
