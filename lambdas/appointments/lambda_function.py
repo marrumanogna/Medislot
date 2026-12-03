@@ -366,6 +366,7 @@ class IdempotencyStore:
             ExpressionAttributeValues={":done": "COMPLETED", ":r": json.dumps(result, default=str)},
         )
 
+
     def abandon(self, key):
         self.t.delete_item(Key={"idempotency_key": key})
 
