@@ -43,6 +43,20 @@ if exists:
         )
         exists = False
 
+    elif status == "UPDATE_ROLLBACK_FAILED":
+        print(
+            f"Stack {stack_name} is in UPDATE_ROLLBACK_FAILED; "
+            "continuing the rollback before updating..."
+        )
+        aws(
+            "cloudformation", "continue-update-rollback",
+            "--stack-name", stack_name
+        )
+        aws(
+            "cloudformation", "wait", "stack-update-rollback-complete",
+            "--stack-name", stack_name
+        )
+
     elif status in ("ROLLBACK_FAILED", "ROLLBACK_COMPLETE"):
         print(
             f"Stack {stack_name} is in {status}; "
