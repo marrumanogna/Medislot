@@ -133,7 +133,7 @@ jobs:
       - name: Verify OIDC identity
         run: aws sts get-caller-identity
 
-      - name: Verify deployment region and stacks
+      - name: Verify deployment region
         shell: bash
         run: |
           set -euo pipefail
@@ -142,12 +142,6 @@ jobs:
           echo "Environment: $ENVIRONMENT"
 
           aws sts get-caller-identity
-
-          aws cloudformation list-stacks \
-            --region "$AWS_REGION" \
-            --query "StackSummaries[?StackName=='medislot-${ENVIRONMENT}-data'].[StackName,StackStatus]" \
-            --output table
-
       # The initial IAM bootstrap must be deployed by an authorized
       # AWS administrator before this step can run successfully.
       - name: Deploy IAM permissions stack
