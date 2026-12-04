@@ -57,24 +57,6 @@ Resources:
               - cloudformation:ContinueUpdateRollback
             Resource:
               - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-${Environment}-*/*
-          - Sid: ManageMediSlotCloudFormationStacks
-            Effect: Allow
-            Action:
-              - iam:ListEntitiesForPolicy
-              - ssm:ListTagsForResource
-              - cloudformation:CreateChangeSet
-              - cloudformation:DescribeChangeSet
-              - cloudformation:ExecuteChangeSet
-              - cloudformation:DeleteChangeSet
-              - cloudformation:CreateStack
-              - cloudformation:UpdateStack
-              - cloudformation:DeleteStack
-              - cloudformation:DescribeStackEvents
-              - cloudformation:DescribeStackResources
-              - cloudformation:GetTemplate
-              - cloudformation:ContinueUpdateRollback
-            Resource:
-              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-${Environment}-*/*
           - Sid: ManageMediSlotSSMParameterTags
             Effect: Allow
             Action:
