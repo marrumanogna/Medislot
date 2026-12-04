@@ -59,6 +59,8 @@ Resources:
           - Sid: ManageMediSlotSSMParameterTags
             Effect: Allow
             Action:
+              - ssm:PutParameter
+              - ssm:GetParameter
               - ssm:AddTagsToResource
               - ssm:RemoveTagsFromResource
             Resource:
