@@ -1,0 +1,54 @@
+﻿deploy	Create or verify SSM secrets	∩╗┐2026-12-04T06:41:07.0603634Z ##[group]Run set -euo pipefail
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0603926Z ^[[36;1mset -euo pipefail^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0604137Z ^[[36;1m^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0604394Z ^[[36;1mDB_PASSWORD_PARAMETER="/medislot/${ENVIRONMENT}/db/password"^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0604788Z ^[[36;1mJWT_SECRET_PARAMETER="/medislot/${ENVIRONMENT}/auth/jwt-secret"^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0605083Z ^[[36;1m^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0605278Z ^[[36;1mif ! aws ssm get-parameter \^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0605529Z ^[[36;1m  --name "$DB_PASSWORD_PARAMETER" \^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0605817Z ^[[36;1m  --region "$AWS_REGION" >/dev/null 2>&1; then^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0606072Z ^[[36;1m^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0606539Z ^[[36;1m  DB_PASSWORD="$(python -c 'import secrets,string; a=string.ascii_letters+string.digits+"!_-+="; print("".join(secrets.choice(a) for _ in range(32)))')"^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0607196Z ^[[36;1m^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0607390Z ^[[36;1m  aws ssm put-parameter \^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0607698Z ^[[36;1m    --name "$DB_PASSWORD_PARAMETER" \^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0607976Z ^[[36;1m    --type SecureString \^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0608207Z ^[[36;1m    --value "$DB_PASSWORD" \^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0608452Z ^[[36;1m    --region "$AWS_REGION" >/dev/null^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0608688Z ^[[36;1m^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0608864Z ^[[36;1m  unset DB_PASSWORD^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0609076Z ^[[36;1mfi^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0609241Z ^[[36;1m^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0609428Z ^[[36;1mif ! aws ssm get-parameter \^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0609670Z ^[[36;1m  --name "$JWT_SECRET_PARAMETER" \^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0609943Z ^[[36;1m  --region "$AWS_REGION" >/dev/null 2>&1; then^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0610293Z ^[[36;1m^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0610562Z ^[[36;1m  JWT_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(64))')"^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0610894Z ^[[36;1m^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0611072Z ^[[36;1m  aws ssm put-parameter \^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0611324Z ^[[36;1m    --name "$JWT_SECRET_PARAMETER" \^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0611567Z ^[[36;1m    --type SecureString \^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0611803Z ^[[36;1m    --value "$JWT_SECRET" \^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0612038Z ^[[36;1m    --region "$AWS_REGION" >/dev/null^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0612269Z ^[[36;1m^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0612445Z ^[[36;1m  unset JWT_SECRET^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0612644Z ^[[36;1mfi^[[0m
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0641376Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0641667Z env:
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0641853Z   AWS_REGION: us-east-1
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0642064Z   AWS_DEFAULT_REGION: us-east-1
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0642278Z   ENVIRONMENT: dev
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0642562Z   AWS_DEPLOY_ROLE_ARN: arn:aws:iam::375428012624:role/MediSlotGitHubActionsRole
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0642943Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0643301Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0643648Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0643970Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0644286Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0644598Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0644998Z   AWS_ACCESS_KEY_ID: ***
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0645280Z   AWS_SECRET_ACCESS_KEY: ***
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0651561Z   AWS_SESSION_TOKEN: ***
+deploy	Create or verify SSM secrets	2026-12-04T06:41:07.0651777Z ##[endgroup]
+deploy	Create or verify SSM secrets	2026-12-04T06:41:08.6437648Z 
+deploy	Create or verify SSM secrets	2026-12-04T06:41:08.6439338Z aws: [ERROR]: An error occurred (AccessDeniedException) when calling the PutParameter operation: User: arn:aws:sts::375428012624:assumed-role/MediSlotGitHubActionsRole/GitHubActions is not authorized to perform: ssm:PutParameter on resource: arn:aws:ssm:us-east-1:375428012624:parameter/medislot/dev/db/password because no identity-based policy allows the ssm:PutParameter action
+deploy	Create or verify SSM secrets	2026-12-04T06:41:08.7281057Z ##[error]Process completed with exit code 254.
