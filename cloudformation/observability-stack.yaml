@@ -1,11 +1,10 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: MediSlot observability - operations dashboard, six alarm categories delivering to SNS, and a monthly AWS Budget.
+Description: MediSlot observability - operations dashboard and six alarm categories delivering to SNS.
 
 # Reading guide (Milestone 7):
 #   1. AlarmTopic          - SNS topic every alarm publishes to (optionally e-mails AlarmEmail)
 #   2. OperationsDashboard - the "medislot-operations" CloudWatch dashboard
 #   3. Alarms              - six categories: API errors, API latency, Lambda errors, DLQ depth, reschedule saga, database health
-#   4. MonthlyBudget       - AWS Budget filtered by the Project=MediSlot cost allocation tag
 
 Parameters:
   Environment:
@@ -15,7 +14,7 @@ Parameters:
     Type: String
     Default: ''
     AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
-    Description: E-mail for alarm and budget notifications (GitHub secret ALARM_EMAIL). Empty = no e-mail subscription.
+    Description: E-mail for alarm notifications (GitHub secret ALARM_EMAIL). Empty = no e-mail subscription.
 
 Conditions:
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]

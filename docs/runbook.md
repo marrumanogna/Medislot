@@ -5,11 +5,9 @@
 |---|---|---|
 | `AWS_DEPLOY_ROLE_ARN` | variable or secret | OIDC role the pipeline assumes |
 | `NOTIFY_PATIENT_EMAIL`, `NOTIFY_DOCTOR_EMAIL` | secrets | Addresses subscribed to the patient and doctor SNS topics |
-| `ALARM_EMAIL` | secret | Receives CloudWatch alarm and budget e-mails |
-| `MONTHLY_BUDGET_USD` | variable (optional, default 25) | AWS Budget limit |
+| `ALARM_EMAIL` | secret | Receives CloudWatch alarm e-mails |
 
 After the first deploy, open each inbox and click **Confirm subscription** (SNS sends nothing until you do).
-In the AWS Billing console, activate the cost allocation tags **Project** and **Environment**.
 
 ## 2. Deploy
 Push to a branch listed in `.github/workflows/deploy.yaml` (or run the workflow by hand). Order: IAM → network → SSM secrets → data → Lambda packaging → auth/API → observability → dashboard → migrations → tests → drift check.

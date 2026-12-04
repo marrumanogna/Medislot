@@ -643,7 +643,7 @@ Resources:
               - lambda:ListEventSourceMappings
             Resource: "*"
 
-  # Observability: CloudWatch dashboard/alarms, AWS Budgets and CloudFormation drift detection.
+  # Observability: CloudWatch dashboard/alarms and CloudFormation drift detection.
   MediSlotGitHubActionsObservabilityPolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
@@ -1008,7 +1008,7 @@ Outputs:
     Value: !Ref MediSlotGitHubActionsWorkflowPolicy
 
   ObservabilityPolicyArn:
-    Description: CloudWatch, Budgets and drift-detection permissions policy ARN.
+    Description: CloudWatch and drift-detection permissions policy ARN.
     Value: !Ref MediSlotGitHubActionsObservabilityPolicy
 
   AllowCreateWorkflowPolicyArn:

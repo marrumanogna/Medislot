@@ -20,7 +20,7 @@ None in any template.
 | Deploy role: `ManageLambdaEventSourceMappings` | Event source mapping actions | Mappings have no ARN until created |
 | Deploy role: `DescribeAlarms`, `ReadDriftStatus` | `cloudwatch:DescribeAlarms`, `cloudformation:DescribeStackDriftDetectionStatus` | Read-only calls with no resource-level support |
 
-Everything that creates or changes data (alarms, dashboards, budgets, buckets, tables, queues, topics, functions, roles) is limited to names starting `medislot-<env>-` or `MediSlot-<env>-`.
+Everything that creates or changes data (alarms, dashboards, buckets, tables, queues, topics, functions, roles) is limited to names starting `medislot-<env>-` or `MediSlot-<env>-`.
 
 ## Tags
 Each stack is deployed with `Project`, `Environment` and `ManagedBy` tags (see `scripts/deploy_stack.py`), which the deploy role may apply to every service it creates.

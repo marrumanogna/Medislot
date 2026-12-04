@@ -17,6 +17,6 @@ CI runs this on every push (job `ci`), followed by syntax check, CloudFormation 
 | **M6 Mandatory Test 4**: waitlist exclusivity (one seat, three waiting, one live offer) | test_m6_waitlist | 15 |
 | M6 notifications: exactly-once dispatch, reminders sent twice give no duplicate | test_m6_notifications | 5 |
 | M7 doctor outcome (checked / no-show), slot rebuild keeps booked slots, tolerant `is_active`, e-mail format | test_m7_outcome, test_m7_regenerate | 8 |
-| M7 hardening guard rails: dashboard, six alarm categories, budget tag filter, X-Ray on every Lambda, no wildcard IAM actions, logging | test_m7_templates | 13 |
+| M7 hardening guard rails: dashboard, six alarm categories, X-Ray on every Lambda, no wildcard IAM actions, logging | test_m7_templates | 12 |
 
 Manual checks to show at the review: forced saga failure in the Step Functions execution history, three-patient waitlist with a single live offer, reminder dispatcher triggered twice with one e-mail, X-Ray service map for a booking and a reschedule.

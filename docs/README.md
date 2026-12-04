@@ -12,7 +12,6 @@ Start with **review-guide.md** if you are preparing for the review.
 | [test-report.md](test-report.md) | What is tested and how to run it |
 | [iam-audit.md](iam-audit.md) | Least-privilege audit, including every remaining `Resource: "*"` |
 | [dr-drill.md](dr-drill.md) | Disaster-recovery procedure and the measured restore time |
-| [cost-review.md](cost-review.md) | Monthly cost estimate, cost allocation tags and the budget |
 | [concurrency-design-note.md](concurrency-design-note.md) | How double booking is prevented |
 | milestone-4.md, milestone-5.md, milestone-6.md | Per-milestone design notes |
 | Medislot-AWS-Architecture-Flow.png | Architecture picture from Milestone 1 |

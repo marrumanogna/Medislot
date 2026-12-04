@@ -17,7 +17,7 @@ Get the API URL with: `aws cloudformation describe-stacks --stack-name medislot-
 | Folder | Contents |
 |---|---|
 | `lambdas/<name>/lambda_function.py` | One folder per Lambda (20 folders, 22 deployed functions). `lambdas/common.py` is shared and is copied into each package |
-| `cloudformation/` | `iam` → `network` → `data` → `auth` (API, Lambdas, saga, queues) → `observability` (dashboard, alarms, budget) → `dashboard` (EC2) |
+| `cloudformation/` | `iam` → `network` → `data` → `auth` (API, Lambdas, saga, queues) → `observability` (dashboard, alarms) → `dashboard` (EC2) |
 | `dashboard/` | Flask web app: `app.py`, `templates/`, `static/js/{core,doctor,patient}.js` |
 | `scehma/schema.sql` | RDS schema |
 | `scripts/` | `deploy_stack.py`, `check_drift.py`, `dr_drill.py`, `generate_docs.py` |
@@ -25,4 +25,4 @@ Get the API URL with: `aws cloudformation describe-stacks --stack-name medislot-
 | `docs/` | Everything else: start at [docs/README.md](docs/README.md) |
 
 ## Documentation
-[Review guide](docs/review-guide.md) · [Architecture](docs/architecture.md) · [Data model](docs/data-model.md) · [API](docs/api.md) · [Runbook](docs/runbook.md) · [Test report](docs/test-report.md) · [IAM audit](docs/iam-audit.md) · [DR drill](docs/dr-drill.md) · [Cost review](docs/cost-review.md)
+[Review guide](docs/review-guide.md) · [Architecture](docs/architecture.md) · [Data model](docs/data-model.md) · [API](docs/api.md) · [Runbook](docs/runbook.md) · [Test report](docs/test-report.md) · [IAM audit](docs/iam-audit.md) · [DR drill](docs/dr-drill.md)

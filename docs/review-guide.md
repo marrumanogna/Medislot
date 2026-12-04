@@ -6,13 +6,13 @@ How to use it: rehearse the demo once with a stopwatch, keep the Q&A section ope
 | Min | Show | Say |
 |---|---|---|
 | 0-3 | `docs/architecture.md` diagram | Patient and doctor portals call API Gateway; Lambdas use RDS as system of record and DynamoDB for fast state; Step Functions runs the reschedule saga; EventBridge → SQS → Lambda → SNS delivers notifications |
-| 3-7 | GitHub Actions (green run), CloudFormation stacks list | Everything is infrastructure as code and deployed by the pipeline with no manual steps. Secrets (e-mails) are GitHub secrets. Stacks carry cost tags |
+| 3-7 | GitHub Actions (green run), CloudFormation stacks list | Everything is infrastructure as code and deployed by the pipeline with no manual steps. Secrets (e-mails) are GitHub secrets |
 | 7-13 | **Doctor portal:** availability → edit hours, then Schedule; Blackout dates; Appointments; History; Refunds | Editing hours rebuilds unbooked slots but never touches booked ones. A blackout date is refused while patients are booked; the doctor cancels those slots on Appointments (full refund), then the blackout is accepted. After the start time the doctor marks Patient checked or No-show |
 | 13-18 | **Patient portal:** search a doctor, book, reschedule, cancel (see refund tier), History, Refunds | Booking is idempotent and cannot double book (DynamoDB conditional update) |
 | 18-22 | **Saga failure (Mandatory Test 3):** set SSM `/medislot/dev/testing/allow-fault-injection` to `1`, send `PATCH /appointments/{id}` with header `X-Medislot-Fail-Release: true`, open the Step Functions execution | The release step fails after the claim succeeded, the compensation branch frees the claimed seat, the patient still holds exactly one appointment |
 | 22-25 | **Waitlist (Mandatory Test 4):** fill a slot, three patients join the waitlist, cancel the booking | One live offer only, seat hidden from normal booking, offer accept or expiry passes it on. Show the HoldOffers table |
 | 25-27 | **Notifications:** show the e-mail; invoke `medislot-dev-scheduled-jobs` twice with `{"action":"reminders"}` | Dispatch log makes delivery exactly-once: the second run sends nothing new |
-| 27-30 | **Operations:** CloudWatch dashboard `medislot-dev-operations`, alarm list, X-Ray service map, Budgets, drift report, DR drill row | Metrics, six alarm categories to SNS, traces end to end including the compensation branch, budget by cost tag, all stacks IN_SYNC, measured restore time |
+| 27-30 | **Operations:** CloudWatch dashboard `medislot-dev-operations`, alarm list, X-Ray service map, drift report, DR drill row | Metrics, six alarm categories to SNS, traces end to end including the compensation branch, all stacks IN_SYNC, measured restore time |
 
 ## B. Code map
 | Question | Open |
@@ -27,7 +27,7 @@ How to use it: rehearse the demo once with a stopwatch, keep the Q&A section ope
 | Exactly-once notifications and e-mail text | `lambdas/notifications/lambda_function.py` (`compose`, dispatch log write before publish) |
 | Reminders, no-show | `lambdas/scheduled_jobs/lambda_function.py` |
 | Logging | `logged` decorator in `lambdas/common.py`: START / END lines with request id, role, status, duration |
-| Alarms, dashboard, budget | `cloudformation/observability-stack.yaml` |
+| Alarms, dashboard | `cloudformation/observability-stack.yaml` |
 | Least privilege | `docs/iam-audit.md`, `cloudformation/iam-stack.yaml` |
 
 ## C. Likely questions
@@ -40,12 +40,11 @@ How to use it: rehearse the demo once with a stopwatch, keep the Q&A section ope
 7. **How is it secured?** JWT via a Lambda authorizer, role checks in every Lambda, per-function IAM roles, no wildcard actions, KMS decrypt limited to SSM, private RDS.
 8. **What is traced and monitored?** Active X-Ray tracing on every Lambda, the state machine and the API stage; 12 alarms in six categories; structured START/END logs.
 9. **Disaster recovery?** RDS automated backups with point-in-time restore, DynamoDB PITR, and the pipeline rebuilds everything; see `docs/dr-drill.md` for the measured restore time.
-10. **What would you improve?** Per-user notification subscriptions (today one address per topic), a NAT-free design with fewer interface endpoints to cut cost, an Elastic IP or load balancer so the web URL never changes.
+10. **What would you improve?** Per-user notification subscriptions (today one address per topic), a NAT-free design with fewer interface endpoints, an Elastic IP or load balancer so the web URL never changes.
 
 ## D. Before the review
 - [ ] Pipeline green on `master`, all feature branches merged, no open pull requests
 - [ ] README has the real web and API URLs
 - [ ] SNS subscriptions confirmed (patient, doctor, alarm e-mails)
 - [ ] `python scripts/dr_drill.py dev` run and the row pasted into `docs/dr-drill.md`
-- [ ] Billing: cost allocation tags `Project` and `Environment` activated
 - [ ] Demo data ready: one doctor with availability, two patients, one full slot, one waitlist of three

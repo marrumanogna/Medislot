@@ -488,7 +488,7 @@ jobs:
             --query 'Stacks[0].Outputs[*].[OutputKey,OutputValue]' \
             --output table
 
-      # CloudWatch dashboard, alarms (to SNS) and the monthly AWS Budget.
+      # CloudWatch dashboard and alarms (to SNS).
       - name: Deploy observability stack
         shell: bash
         env:
