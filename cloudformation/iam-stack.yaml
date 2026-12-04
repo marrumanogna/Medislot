@@ -35,6 +35,28 @@ Resources:
         Statement:
           # CloudFormation deployment permissions for GitHub Actions.
           # Allows deployment of MediSlot stacks for the selected environment.
+          - Sid: AllowCloudFormationListStacks
+            Effect: Allow
+            Action:
+              - cloudformation:ListStacks
+            Resource: "*"
+          - Sid: ManageMediSlotCloudFormationStacks
+            Effect: Allow
+            Action:
+              - cloudformation:CreateChangeSet
+              - cloudformation:DescribeChangeSet
+              - cloudformation:ExecuteChangeSet
+              - cloudformation:DeleteChangeSet
+              - cloudformation:CreateStack
+              - cloudformation:UpdateStack
+              - cloudformation:DeleteStack
+              - cloudformation:DescribeStacks
+              - cloudformation:DescribeStackEvents
+              - cloudformation:DescribeStackResources
+              - cloudformation:GetTemplate
+              - cloudformation:ContinueUpdateRollback
+            Resource:
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-${Environment}-*/*
           - Sid: ManageMediSlotCloudFormationStacks
             Effect: Allow
             Action:
