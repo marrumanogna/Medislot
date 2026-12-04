@@ -16,11 +16,6 @@ Parameters:
     Default: ''
     AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
     Description: E-mail for alarm and budget notifications (GitHub secret ALARM_EMAIL). Empty = no e-mail subscription.
-  MonthlyBudgetUsd:
-    Type: Number
-    Default: 25
-    MinValue: 1
-    Description: Monthly cost budget in USD (GitHub variable MONTHLY_BUDGET_USD).
 
 Conditions:
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]
@@ -950,24 +945,6 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref AlarmTopic]
       OKActions: [!Ref AlarmTopic]
-
-  # ---------------------------------------------------------------- 4. budget
-  MonthlyBudget:
-    Type: AWS::Budgets::Budget
-    Properties:
-      Budget:
-        BudgetName: !Sub 'medislot-${Environment}-monthly'
-        BudgetType: COST
-        TimeUnit: MONTHLY
-        BudgetLimit: {Amount: !Ref MonthlyBudgetUsd, Unit: USD}
-        CostFilters:
-          TagKeyValue: ['user:Project$MediSlot']   # activate the Project tag in Billing > Cost allocation tags
-      NotificationsWithSubscribers:
-        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE}
-          Subscribers: [{SubscriptionType: SNS, Address: !Ref AlarmTopic}]
-        - Notification: {NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE}
-          Subscribers: [{SubscriptionType: SNS, Address: !Ref AlarmTopic}]
-
 Outputs:
   DashboardName: {Value: !Sub 'medislot-${Environment}-operations'}
   AlarmTopicArn: {Value: !Ref AlarmTopic}

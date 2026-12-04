@@ -3,7 +3,6 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: >
   MediSlot IAM deployment permissions managed as customer-managed
   policies to avoid the IAM inline-policy aggregate size limit.
-
 Parameters:
   Environment:
     Type: String
@@ -666,10 +665,6 @@ Resources:
             Effect: Allow
             Action: [cloudwatch:DescribeAlarms]
             Resource: "*"   # Describe actions do not support resource-level permissions
-          - Sid: ManageMediSlotBudgets
-            Effect: Allow
-            Action: [budgets:ViewBudget, budgets:ModifyBudget, budgets:TagResource, budgets:UntagResource, budgets:ListTagsForResource]
-            Resource: !Sub arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/medislot-${Environment}-*
           - Sid: DriftDetectionOnMediSlotStacks
             Effect: Allow
             Action: [cloudformation:DetectStackDrift, cloudformation:DescribeStackResourceDrifts, cloudformation:DescribeStackResources]

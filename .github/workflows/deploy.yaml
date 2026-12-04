@@ -493,15 +493,13 @@ jobs:
         shell: bash
         env:
           ALARM_EMAIL: ${{ secrets.ALARM_EMAIL }}
-          MONTHLY_BUDGET_USD: ${{ vars.MONTHLY_BUDGET_USD }}
         run: |
           set -euo pipefail
           python scripts/deploy_stack.py \
             cloudformation/observability-stack.yaml \
             "medislot-${ENVIRONMENT}-observability" \
             "Environment=${ENVIRONMENT}" \
-            "AlarmEmail=${ALARM_EMAIL:-}" \
-            "MonthlyBudgetUsd=${MONTHLY_BUDGET_USD:-25}"
+            "AlarmEmail=${ALARM_EMAIL:-}"
 
       # Schema changes (new column + search indexes) are applied by the
       # db-migrate Lambda, which runs inside the VPC. It is idempotent and
