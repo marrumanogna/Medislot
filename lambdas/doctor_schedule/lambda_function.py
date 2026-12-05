@@ -111,7 +111,20 @@ def handler(event, context):
                     s.slot_end,
                     s.status,
                     s.display_order
-
+                    s.display_order,
+                        (SELECT a.appointment_id FROM appointments a
+                        WHERE a.slot_id = s.slot_id
+                            AND a.status IN ('CONFIRMED','COMPLETED','NO_SHOW')
+                        ORDER BY a.appointment_id DESC LIMIT 1) AS appointment_id,
+                        (SELECT a.status FROM appointments a
+                        WHERE a.slot_id = s.slot_id
+                            AND a.status IN ('CONFIRMED','COMPLETED','NO_SHOW')
+                        ORDER BY a.appointment_id DESC LIMIT 1) AS appointment_status
+                        (SELECT p.full_name FROM appointments a
+                       JOIN patients p ON p.patient_id = a.patient_id
+                      WHERE a.slot_id = s.slot_id
+                        AND a.status IN ('CONFIRMED','COMPLETED','NO_SHOW')
+                      ORDER BY a.appointment_id DESC LIMIT 1) AS patient_name
                 FROM appointment_slots s
 
                 LEFT JOIN consultation_catalogue ct
@@ -177,7 +190,12 @@ def handler(event, context):
 
                 "display_order": int(
                     slot["display_order"]
+                ),"appointment_id": (
+                    int(slot["appointment_id"])
+                    if slot["appointment_id"] is not None else None
                 ),
+                "appointment_status": slot["appointment_status"],
+                "patient_name": slot["patient_name"],
 
                 "is_configured": type_id is not None
             })

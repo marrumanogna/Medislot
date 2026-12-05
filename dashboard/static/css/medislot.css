@@ -333,6 +333,8 @@ textarea.input { resize: vertical; min-height: 96px; }
 .slotboard-head { display: flex; align-items: center; gap: 14px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
 
 .avatar { width: 46px; height: 46px; border-radius: 50%; background: var(--teal-wash); color: var(--teal-deep); display: grid; place-items: center; font-weight: 700; flex: none; }
+.avatar { position: relative; overflow: hidden; }
+.avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
 .slotboard-head strong { display: block; font-size: 16px; }
 
