@@ -1,5 +1,4 @@
-﻿
-import json
+﻿import json
 import logging
 from collections import defaultdict
 from datetime import datetime, time, timedelta, timezone
@@ -50,6 +49,8 @@ def utc_to_ist(utc_dt):
         .astimezone(IST)
         .replace(tzinfo=None)
     )
+
+
 def localize_slot(local_dt, tz):
     """
     Convert a local datetime to UTC-naive.
@@ -75,6 +76,7 @@ def localize_slot(local_dt, tz):
         return None
 
     return min(valid_utc_times)
+
 
 def intervals_overlap(start1, end1, start2, end2):
     """Return True when two time intervals overlap."""
@@ -148,6 +150,10 @@ def handler(event, context):
                 "message": "days_ahead must be between 1 and 90"
             })
 
+        # Doctor-triggered runs (and fill_gaps runs) rebuild drafts;
+        # the scheduled run only preserves existing schedules.
+        rebuild = bool(request_context) or fill_gaps
+
         now_ist = datetime.now(IST)
         today = now_ist.date()
         end_date = today + timedelta(days=days_ahead)
@@ -171,6 +177,35 @@ def handler(event, context):
         skipped_lock = 0
 
         with conn.cursor() as cur:
+
+            if rebuild:
+                # Remove old DRAFT slots that haven't ended yet, so the new
+                # hours replace them. Booked and published slots are never
+                # touched.
+                cur.execute(
+                    """
+                    DELETE FROM appointment_slots
+                    WHERE status = 'DRAFT'
+                      AND slot_end > %s
+                      AND slot_start < %s
+                      AND (%s IS NULL OR doctor_id = %s)
+                    """,
+                    (
+                        ist_to_utc(current_ist),
+                        ist_to_utc(
+                            datetime.combine(
+                                end_date + timedelta(days=1),
+                                time.min
+                            )
+                        ),
+                        doctor_id_filter,
+                        doctor_id_filter
+                    )
+                )
+                logger.info(
+                    "Old draft slots removed for rebuild: %s",
+                    cur.rowcount
+                )
 
             # -------------------------------------------------
             # 1. Fetch active doctor availability patterns
@@ -382,10 +417,10 @@ def handler(event, context):
                         # -------------------------------------------------
                         # 7. Preserve existing schedules.
                         #
-                        # If any slot already exists for this doctor/date,
-                        # do not generate more slots for that date.
-                        # This protects manually edited draft slots and
-                        # already published/booked slots.
+                        # Scheduled runs skip a date that already has any
+                        # slot. Doctor-triggered runs (rebuild) lay the new
+                        # hours around the slots that were kept (booked or
+                        # published).
                         # -------------------------------------------------
 
                         cur.execute(
@@ -406,7 +441,7 @@ def handler(event, context):
 
                         existing = cur.fetchall() or []
 
-                        if existing and not fill_gaps:
+                        if existing and not rebuild:
 
                             skipped_existing_schedule += 1
 
@@ -420,10 +455,15 @@ def handler(event, context):
                             current_date += timedelta(days=1)
                             continue
 
-                        # Regenerate mode: slots that were kept (booked / with patients) stay exactly
-                        # where they are and the new hours are laid out around them.
+                        # Rebuild mode: slots that were kept (booked / with
+                        # patients) stay exactly where they are and the new
+                        # hours are laid out around them.
                         occupied = sorted(
-                            (utc_to_ist(r["slot_start"]), utc_to_ist(r["slot_end"])) for r in existing
+                            (
+                                utc_to_ist(r["slot_start"]),
+                                utc_to_ist(r["slot_end"])
+                            )
+                            for r in existing
                         )
                         display_order = len(existing) + 1
                         type_index = 0

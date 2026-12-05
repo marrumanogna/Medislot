@@ -342,6 +342,7 @@
     const tz = prof?.timezone || "UTC";
     $("#tz-note").textContent = `Times are in ${tz}. Change this on your profile.`;
     let items = [], editing = null;
+    const regenerate = () => api("POST", "doctor/slots", { action: "regenerate", days_ahead: 30 });
     $("#pat-days").innerHTML = DAYS.map((d, i) => `<label><input type="checkbox" value="${i}"><span>${d.slice(0, 3)}</span></label>`).join("");
 
     async function load() {
@@ -385,14 +386,15 @@
           }
         }
         if (failed) { err.textContent = errorMessage(failed); err.classList.remove("hidden"); load(); return; }
-        dlg.close(); toast(editing ? "Hours updated." : "Availability added."); load();
+        await regenerate();
+        dlg.close(); toast(editing ? "Hours updated. Draft slots rebuilt." : "Availability added. Draft slots created."); load();
       });
     });
 
     $("#save-avail").onclick = (e) => withBusy(e.currentTarget, async () => {
       if (!items.some((p) => p.is_active)) { toast("Add at least one active weekly hour first.", "error"); return; }
       // "regenerate" rebuilds unbooked drafts from the current hours and keeps published/booked slots.
-      const r = await api("POST", "doctor/slots", { action: "regenerate", days_ahead: 30 });
+      const r = await regenerate();
       if (!r.ok) { toast(errorMessage(r, "Could not save availability."), "error"); return; }
       const n = r.data.slots_created || 0;
       if (n) toast(`Availability saved. ${n} draft slot${n === 1 ? "" : "s"} created. Review and publish them on the Schedule page.`);
@@ -405,11 +407,13 @@
       if (b.dataset.act === "edit") return open(p);
       if (b.dataset.act === "toggle") {
         const res = await api("PATCH", `${EP.patterns}/${p.pattern_id}`, { start_time: hms(p.start_time), end_time: hms(p.end_time), is_active: !p.is_active });
-        res.ok ? (toast(p.is_active ? "Hours paused." : "Hours resumed."), load()) : toast(errorMessage(res), "error");
+        if (res.ok) { await regenerate(); toast(p.is_active ? "Hours paused." : "Hours resumed."); load(); }
+        else toast(errorMessage(res), "error");
       }
       if (b.dataset.act === "delete" && await confirmDialog("Remove these hours?", `${DAYS[p.day_of_week]}, ${time12(p.start_time)} – ${time12(p.end_time)} will stop repeating weekly.`, "Remove")) {
         const res = await api("DELETE", `${EP.patterns}/${p.pattern_id}`);
-        res.ok ? (toast("Hours removed."), load()) : toast(errorMessage(res), "error");
+        if (res.ok) { await regenerate(); toast("Hours removed."); load(); }
+        else toast(errorMessage(res), "error");
       }
     });
     load();
@@ -577,15 +581,24 @@
       load();
     };
     $("#pub-day").onclick = (e) => withBusy(e.currentTarget, async () => {
+      if (!daySlots.some((s) => s.status === "DRAFT")) { toast("No draft slots on this day.", "error"); return; }
       const r = await api("POST", "doctor/slots", { action: "publish", date: day });
-      if (r.ok) toast(`Published ${r.data.slots_published || 0} slot(s).`); else toast(errorMessage(r, "Could not publish."), "error");
+      if (r.ok) toast(`Published ${r.data.slots_published || 0} draft slot(s).`); else toast(errorMessage(r, "Could not publish."), "error");
       load();
     });
     $("#pub-all").onclick = (e) => withBusy(e.currentTarget, async () => {
       const dates = Array.from({ length: 15 }, (_, i) => addDays(today, i));
-      const rs = await Promise.all(dates.map((d) => api("POST", "doctor/slots", { action: "publish", date: d })));
+      // Look at each day first and keep only the days that have draft slots.
+      const days = await Promise.all(dates.map(async (d) => {
+        const r = await api("GET", EP.schedule, undefined, { date: d });
+        return r.ok && (r.data.slots || []).some((s) => s.status === "DRAFT") ? d : null;
+      }));
+      const withDrafts = days.filter(Boolean);
+      if (!withDrafts.length) { toast("No draft slots to publish.", "error"); return; }
+      const rs = await Promise.all(withDrafts.map((d) => api("POST", "doctor/slots", { action: "publish", date: d })));
       const n = rs.reduce((a, r) => a + (r.ok ? (r.data.slots_published || 0) : 0), 0);
-      toast(n ? `Published ${n} slot${n === 1 ? "" : "s"}.` : "No draft slots to publish.");
+      const failed = rs.filter((r) => !r.ok).length;
+      toast(`Published ${n} draft slot${n === 1 ? "" : "s"} on ${withDrafts.length - failed} day${withDrafts.length - failed === 1 ? "" : "s"}.${failed ? ` ${failed} day(s) failed.` : ""}`, failed ? "error" : undefined);
       load();
     });
     load();
