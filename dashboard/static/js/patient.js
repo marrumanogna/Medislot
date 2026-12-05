@@ -55,12 +55,15 @@
     $("#next-appt").innerHTML = up.length ? `<div class="timeline">${apptCard(up[0])}</div>` : empty(ICON_CAL, "No upcoming appointments", "Find a doctor and book your first visit.", '<a class="btn btn-primary btn-sm" href="/patient/doctors">Find a doctor</a>');
   };
 
-  pages.appointments = async () => {
+    pages.appointments = async () => {
+    // History and Refunds have their own pages, so hide those cards here.
+    $("#history")?.closest(".card")?.remove();
+    $("#refunds")?.closest(".card")?.remove();
+
     const r = await api("GET", EP.appointments);
-    if (!r.ok) { $("#upcoming").innerHTML = problem(r); $("#history").innerHTML = ""; return; }
+    if (!r.ok) { $("#upcoming").innerHTML = problem(r); return; }
     const all = listOf(r.data);
     const up = all.filter((a) => isUpcoming(a)).sort((a, b) => String(startOf(a)).localeCompare(String(startOf(b))));
-    const past = all.filter((a) => !up.includes(a)).sort((a, b) => String(startOf(b)).localeCompare(String(startOf(a))));
     $("#upcoming").innerHTML = up.length ? `<div class="timeline">${up.map((a) => apptCard(a, true)).join("")}</div>` : empty(ICON_CAL, "No upcoming appointments", "Book a time with a doctor and it will show up here.", '<a class="btn btn-primary btn-sm" href="/patient/doctors">Find a doctor</a>');
     const render = () => pages.appointments();
     const rs = { appt: null, from: null, slots: [], chosen: null };
@@ -113,17 +116,11 @@
         const c = await api("DELETE", `${EP.appointments}/${encodeURIComponent(b.dataset.cancel)}`);
         if (!c.ok) { toast(errorMessage(c, "Could not cancel."), "error"); return; }
         const rf = c.data.appointment?.refund;
-        toast(rf ? `Cancelled. Refund: ${money(rf.amount)} (${rf.percent}%).` : "Cancelled.");
+        toast(rf ? `Cancelled. Refund: ${money(rf.amount)} (${rf.percent}%). See Refunds in the sidebar.` : "Cancelled.");
         render();
       });
     };
-    const rr = await api("GET", EP.refunds);
-    if ($("#refunds")) $("#refunds").innerHTML = !rr.ok ? problem(rr) : (rr.data.items || []).length
-      ? `<div class="timeline">${rr.data.items.map((f) => `<div class="tl-row" style="grid-template-columns:1fr auto"><div class="tl-body"><strong>${esc(f.doctor_name || "Appointment")}</strong><span>${esc(fmtWhen(f.slot_start))} · ${esc(f.consultation_type || "")} · ${esc(f.tier.replace(/_/g, " ").toLowerCase())}</span></div><strong>${esc(money(f.amount))}</strong></div>`).join("")}</div><p class="muted" style="margin:10px 24px">Total refunded: ${esc(money(rr.data.total_refunded))}</p>`
-      : empty(ICON_CAL, "No refunds yet", "Refunds for cancelled appointments appear here.");
-    $("#history").innerHTML = past.length ? `<div class="timeline">${past.map(apptCard).join("")}</div>` : empty(ICON_CAL, "No past appointments", "Completed and cancelled visits are listed here.");
   };
-
   /* ---------------------------------------------------------------- doctor search */
   pages.doctors = () => {
     const form = $("#search-form"), out = $("#results"), pager = $("#pager"), dlg = $("#doc-dlg");
