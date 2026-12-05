@@ -1,4 +1,3 @@
-
 import logging
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -82,13 +81,8 @@ def handler(event, context):
             day + timedelta(days=1), time.min
         ).replace(tzinfo=IST)
 
-        utc_start = (
-            local_start.astimezone(UTC).replace(tzinfo=None)
-        )
-
-        utc_end = (
-            local_end.astimezone(UTC).replace(tzinfo=None)
-        )
+        utc_start = local_start.astimezone(UTC).replace(tzinfo=None)
+        utc_end = local_end.astimezone(UTC).replace(tzinfo=None)
 
         with conn.cursor() as cur:
 
@@ -110,31 +104,34 @@ def handler(event, context):
                     s.slot_start,
                     s.slot_end,
                     s.status,
-                    s.display_order
                     s.display_order,
-                        (SELECT a.appointment_id FROM appointments a
-                        WHERE a.slot_id = s.slot_id
-                            AND a.status IN ('CONFIRMED','COMPLETED','NO_SHOW')
-                        ORDER BY a.appointment_id DESC LIMIT 1) AS appointment_id,
-                        (SELECT a.status FROM appointments a
-                        WHERE a.slot_id = s.slot_id
-                            AND a.status IN ('CONFIRMED','COMPLETED','NO_SHOW')
-                        ORDER BY a.appointment_id DESC LIMIT 1) AS appointment_status
-                        (SELECT p.full_name FROM appointments a
+                    (SELECT a.appointment_id
+                       FROM appointments a
+                      WHERE a.slot_id = s.slot_id
+                        AND a.status IN ('CONFIRMED','COMPLETED','NO_SHOW')
+                      ORDER BY a.appointment_id DESC
+                      LIMIT 1) AS appointment_id,
+                    (SELECT a.status
+                       FROM appointments a
+                      WHERE a.slot_id = s.slot_id
+                        AND a.status IN ('CONFIRMED','COMPLETED','NO_SHOW')
+                      ORDER BY a.appointment_id DESC
+                      LIMIT 1) AS appointment_status,
+                    (SELECT p.full_name
+                       FROM appointments a
                        JOIN patients p ON p.patient_id = a.patient_id
                       WHERE a.slot_id = s.slot_id
                         AND a.status IN ('CONFIRMED','COMPLETED','NO_SHOW')
-                      ORDER BY a.appointment_id DESC LIMIT 1) AS patient_name
+                      ORDER BY a.appointment_id DESC
+                      LIMIT 1) AS patient_name
                 FROM appointment_slots s
 
                 LEFT JOIN consultation_catalogue ct
-                    ON ct.consultation_type_id =
-                       s.consultation_type_id
+                    ON ct.consultation_type_id = s.consultation_type_id
 
                 LEFT JOIN doctor_consultation_fees dcf
                     ON dcf.doctor_id = s.doctor_id
-                   AND dcf.consultation_type_id =
-                       s.consultation_type_id
+                   AND dcf.consultation_type_id = s.consultation_type_id
                    AND dcf.is_active = TRUE
 
                 WHERE s.doctor_id = %s
@@ -188,11 +185,12 @@ def handler(event, context):
 
                 "status": slot["status"],
 
-                "display_order": int(
-                    slot["display_order"]
-                ),"appointment_id": (
+                "display_order": int(slot["display_order"]),
+
+                "appointment_id": (
                     int(slot["appointment_id"])
-                    if slot["appointment_id"] is not None else None
+                    if slot["appointment_id"] is not None
+                    else None
                 ),
                 "appointment_status": slot["appointment_status"],
                 "patient_name": slot["patient_name"],
@@ -201,10 +199,7 @@ def handler(event, context):
             })
 
         # Detect overlapping intervals.
-        overlap_map = {
-            slot["slot_id"]: []
-            for slot in result
-        }
+        overlap_map = {slot["slot_id"]: [] for slot in result}
 
         for i in range(len(result)):
             for j in range(i + 1, len(result)):
@@ -212,33 +207,14 @@ def handler(event, context):
                 first = result[i]
                 second = result[j]
 
-                first_start = datetime.fromisoformat(
-                    first["slot_start"]
-                )
+                first_start = datetime.fromisoformat(first["slot_start"])
+                first_end = datetime.fromisoformat(first["slot_end"])
+                second_start = datetime.fromisoformat(second["slot_start"])
+                second_end = datetime.fromisoformat(second["slot_end"])
 
-                first_end = datetime.fromisoformat(
-                    first["slot_end"]
-                )
-
-                second_start = datetime.fromisoformat(
-                    second["slot_start"]
-                )
-
-                second_end = datetime.fromisoformat(
-                    second["slot_end"]
-                )
-
-                if (
-                    first_start < second_end
-                    and first_end > second_start
-                ):
-                    overlap_map[first["slot_id"]].append(
-                        second["slot_id"]
-                    )
-
-                    overlap_map[second["slot_id"]].append(
-                        first["slot_id"]
-                    )
+                if first_start < second_end and first_end > second_start:
+                    overlap_map[first["slot_id"]].append(second["slot_id"])
+                    overlap_map[second["slot_id"]].append(first["slot_id"])
 
         for slot in result:
             conflicts = overlap_map[slot["slot_id"]]
@@ -246,9 +222,7 @@ def handler(event, context):
             slot["has_overlap"] = bool(conflicts)
             slot["overlaps_with"] = conflicts
 
-        overlap_count = sum(
-            1 for slot in result if slot["has_overlap"]
-        )
+        overlap_count = sum(1 for slot in result if slot["has_overlap"])
 
         logger.info(
             "Schedule retrieved: doctor=%s slots=%s overlaps=%s",
