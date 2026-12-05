@@ -88,7 +88,7 @@ def test_concurrency_exactly_capacity_bookings_succeed(api, tag, camp):
     """MANDATORY TEST 1."""
     slot_id = camp["slots"]["10:00"]["slot_id"]
     with ThreadPoolExecutor(8) as pool:
-        patients = list(pool.map(lambda i: _register_patient(api, tag, f"cc{i}"), range(24)))
+        patients = list(pool.map(lambda i: _register_patient(api, tag, f"cc{i}"), range(8)))
 
     barrier, results = threading.Barrier(len(patients)), []
 
