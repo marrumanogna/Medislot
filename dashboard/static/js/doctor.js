@@ -14,18 +14,24 @@
   let profilePromise = null;
   const hms = (t) => hhmm(t) + ":00";
 
+  let docTz = "UTC";
+  let apptBySlot = {};
+  const nowIn = (tz) => new Date().toLocaleString("sv-SE", { timeZone: tz }).replace(" ", "T").slice(0, 16);
+
+  async function loadApptMap() {
+    const r = await api("GET", "doctor/appointments");
+    apptBySlot = {};
+    if (r.ok) (r.data.items || []).filter((a) => a.status === "CONFIRMED" && a.slot_id != null).forEach((a) => { apptBySlot[a.slot_id] = a; });
+  }
+
   function loadProfile(force) {
     if (force || !profilePromise) {
       profilePromise = api("GET", EP.profile).then((r) => {
         if (!r.ok) return null;
-
-        $("#who-name").textContent =
-          "Dr. " + String(r.data.full_name || "").replace(/^Dr\.?\s+/i, "");
-
+        docTz = r.data.timezone || "UTC";
+        $("#who-name").textContent = "Dr. " + String(r.data.full_name || "").replace(/^Dr\.?\s+/i, "");
         $("#who-avatar").textContent = initials(r.data.full_name);
-
         showProfilePhoto($("#who-avatar"));
-
         return r.data;
       }).catch((error) => {
         console.error("Profile loading failed:", error);
@@ -33,63 +39,63 @@
         return null;
       });
     }
-
     return profilePromise;
   }
 
   async function showProfilePhoto(element) {
-  if (!element) return;
+    if (!element) return;
 
-  try {
-    const res = await fetch("/doctor-photo", {
-      method: "GET",
-      credentials: "same-origin"
-    });
+    try {
+      const res = await fetch("/doctor-photo", {
+        method: "GET",
+        credentials: "same-origin"
+      });
 
-    if (!res.ok) return;
+      if (!res.ok) return;
 
-    const data = await res.json();
-    if (!data.photo_url) return;
+      const data = await res.json();
+      if (!data.photo_url) return;
 
-    // Makes photo circular
-    element.style.width = "96px";
-    element.style.height = "96px";
-    element.style.minWidth = "96px";
-    element.style.minHeight = "96px";
-    element.style.borderRadius = "50%";
-    element.style.overflow = "hidden";
-    element.style.padding = "0";
-    element.style.display = "block";
-    element.style.flexShrink = "0";
+      // Makes photo circular
+      element.style.width = "96px";
+      element.style.height = "96px";
+      element.style.minWidth = "96px";
+      element.style.minHeight = "96px";
+      element.style.borderRadius = "50%";
+      element.style.overflow = "hidden";
+      element.style.padding = "0";
+      element.style.display = "block";
+      element.style.flexShrink = "0";
 
-    // Create the profile image
-    const img = document.createElement("img");
-    img.src = data.photo_url;
-    img.alt = "Doctor profile photo";
+      // Create the profile image
+      const img = document.createElement("img");
+      img.src = data.photo_url;
+      img.alt = "Doctor profile photo";
 
-    img.style.width = "100%";
-    img.style.height = "100%";
-    img.style.display = "block";
-    img.style.objectFit = "cover";
-    img.style.objectPosition = "center";
-    img.style.borderRadius = "50%";
+      img.style.width = "100%";
+      img.style.height = "100%";
+      img.style.display = "block";
+      img.style.objectFit = "cover";
+      img.style.objectPosition = "center";
+      img.style.borderRadius = "50%";
 
-    element.replaceChildren(img);
+      element.replaceChildren(img);
 
-  } catch (error) {
-    console.error("Could not load doctor photo:", error);
+    } catch (error) {
+      console.error("Could not load doctor photo:", error);
+    }
   }
-}
-//----------------------------------------------------------------
-//schedule
-//----------------------------------------------------------------
+
+  //----------------------------------------------------------------
+  //schedule
+  //----------------------------------------------------------------
   const statusBadge = (s) => ({
     AVAILABLE: '<span class="badge badge-green">Open</span>',
     BOOKED: '<span class="badge badge-blue">Booked</span>',
     BLOCKED: '<span class="badge badge-grey">Blocked</span>'
   }[s] || `<span class="badge">${esc(s)}</span>`);
 
-//no appointments available
+  //no appointments available
   const emptyState = (icon, title, text, action = "") =>
     `<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${icon}</svg><h3>${esc(title)}</h3><p>${esc(text)}</p>${action}</div>`;
 
@@ -104,6 +110,7 @@
 
   function slotRows(slots, reorder) {
     const drafts = slots.filter((s) => s.status === "DRAFT");
+    const apptOf = (s) => apptBySlot[s.slot_id];
     const moveBtns = (s) => {
       if (reorder && ["AVAILABLE", "BOOKED"].includes(s.status)) {
         return `<span style="margin-left:8px"><button class="btn btn-ghost btn-sm" type="button" data-cancel-slot="${esc(s.slot_id)}">Cancel slot</button></span>`;
@@ -115,25 +122,36 @@
         <button class="btn btn-ghost btn-sm" type="button" data-move="up" data-id="${esc(s.slot_id)}" aria-label="Move up" ${i === 0 ? "disabled" : ""}>↑</button>
         <button class="btn btn-ghost btn-sm" type="button" data-move="down" data-id="${esc(s.slot_id)}" aria-label="Move down" ${i === drafts.length - 1 ? "disabled" : ""}>↓</button></span>`;
     };
-    return slots.map((s) => `
+    const outcomeBtns = (s) => {
+      const apptId = s.appointment_id || apptOf(s)?.appointment_id;
+      if (s.status !== "BOOKED" || !apptId) return "";
+      if (s.appointment_status === "COMPLETED") return '<span class="badge badge-green" style="margin-left:8px">Attended</span>';
+      if (s.appointment_status === "NO_SHOW") return '<span class="badge badge-amber" style="margin-left:8px">No-show</span>';
+      if (String(s.slot_start).slice(0, 16) > nowIn(docTz)) return "";
+      return `<span style="display:inline-flex;gap:4px;margin-left:8px">
+        <button class="btn btn-primary btn-sm" type="button" data-outcome="COMPLETED" data-appt="${esc(apptId)}">Attended</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-outcome="NO_SHOW" data-appt="${esc(apptId)}">No-show</button></span>`;
+    };
+    return slots.map((s) => {
+      const pname = s.patient_name || apptOf(s)?.patient_name;
+      return `
       <div class="tl-row ${s.status === "BOOKED" ? "booked" : s.status === "BLOCKED" ? "blocked" : ""}">
         <div class="tl-time">
           ${time12(s.slot_start.slice(11, 16))}
-          //time and status
           <small>to ${time12(s.slot_end.slice(11, 16))}</small>
         </div>
         <div class="tl-body">
           <strong>${esc(s.consultation_type)}</strong>
-          <span>Slot #${esc(s.slot_id)}</span>
+          <span>${pname ? "Patient: " + esc(pname) : "Slot #" + esc(s.slot_id)}</span>
         </div>
-        <div style="display:flex;align-items:center">${statusBadge(s.status)}${moveBtns(s)}</div>
-      </div>
-    `).join("");
+        <div style="display:flex;align-items:center">${statusBadge(s.status)}${moveBtns(s)}${outcomeBtns(s)}</div>
+      </div>`;
+    }).join("");
   }
 
-//---------------------------------------------------------------
-//overview
-//---------------------------------------------------------------
+  //---------------------------------------------------------------
+  //overview
+  //---------------------------------------------------------------
   const pages = {};
   pages.overview = async () => {
     const prof = await loadProfile();
@@ -141,6 +159,7 @@
     $("#greeting").textContent = prof ? `Good ${new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"}, Dr. ${String(prof.full_name).replace(/^Dr\.?\s+/i, "").split(" ").slice(-1)[0]}` : "Welcome back";
     const today = isoDateIn(tz);
     // Sequential on purpose: keeps token refresh simple and the API calm.
+    await loadApptMap();
     const types = await api("GET", EP.types);
     const pats = await api("GET", EP.patterns);
     const bos = await api("GET", EP.blackouts);
@@ -395,10 +414,51 @@
     $("#bo-date").min = today;
     let items = [];
 
+    async function loadConflicts() {
+      const box = $("#bo-conflict");
+      await loadApptMap();
+      const groups = [];
+      for (const b of items.filter((x) => x.blackout_date >= today)) {
+        const r = await api("GET", EP.schedule, undefined, { date: b.blackout_date });
+        if (!r.ok) continue;
+        const booked = (r.data.slots || []).filter((s) => s.status === "BOOKED");
+        if (booked.length) groups.push({ d: b.blackout_date, booked });
+      }
+      if (!groups.length) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+      box.classList.remove("hidden");
+      box.innerHTML = `<strong>Patients already booked on your blackout days</strong>
+        <p class="muted" style="margin:4px 0 8px">Cancel these slots to refund the patients in full.</p>`
+        + groups.map((g) => `<div style="padding:10px 0 4px;font-weight:700">${esc(prettyDate(g.d, { weekday: "short", year: "numeric", month: "short", day: "numeric" }))}</div><div class="timeline">${slotRows(g.booked, true)}</div>`).join("");
+    }
+
+    $("#bo-conflict").addEventListener("click", async (e) => {
+      const cs = e.target.closest("button[data-cancel-slot]");
+      if (cs) {
+        if (!window.confirm("Cancel this slot? Every patient booked in it is refunded in full.")) return;
+        await withBusy(cs, async () => {
+          const r = await api("POST", `doctor/slots/${encodeURIComponent(cs.dataset.cancelSlot)}/cancel`, {});
+          if (r.ok) toast(`Slot cancelled. ${r.data.cancelled_appointments} patient(s) refunded in full.`);
+          else toast(errorMessage(r, "Could not cancel the slot."), "error");
+          loadConflicts();
+        });
+        return;
+      }
+      const ob = e.target.closest("button[data-outcome]");
+      if (ob) {
+        await withBusy(ob, async () => {
+          const r = await api("POST", `doctor/appointments/${encodeURIComponent(ob.dataset.appt)}/outcome`, { outcome: ob.dataset.outcome });
+          if (r.ok) toast(ob.dataset.outcome === "COMPLETED" ? "Marked as attended." : "Marked as no-show.");
+          else toast(errorMessage(r, "Could not update the appointment."), "error");
+          loadConflicts();
+        });
+      }
+    });
+
     async function load() {
       const r = await api("GET", EP.blackouts);
       if (!r.ok) { body.innerHTML = failBox(r, true); return; }
       items = r.data.blackout_dates || [];
+      loadConflicts();
       if (!items.length) { body.innerHTML = emptyState(ICON_CAL, "No blackout dates", "Add a date above when you're away. Patients won't see slots on that day."); return; }
       body.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Reason</th><th></th><th class="actions"><span class="sr-only">Actions</span></th></tr></thead><tbody>${items.map((b) => `
         <tr><td><strong>${esc(prettyDate(b.blackout_date, { weekday: "short", year: "numeric", month: "short", day: "numeric" }))}</strong></td>
@@ -451,6 +511,7 @@
       $("#day-sub").textContent = prettyDate(day, { weekday: undefined }) + ` · ${tz}`;
       strip();
       $("#day-body").innerHTML = '<div class="skel-block"><div class="skeleton"></div><div class="skeleton" style="width:70%"></div><div class="skeleton" style="width:50%"></div></div>';
+      await loadApptMap();
       const r = await api("GET", EP.schedule, undefined, { date: day });
       if (mine !== token) return;
       if (!r.ok) { $("#day-body").innerHTML = failBox(r, false); return; }
@@ -473,6 +534,16 @@
     $("#day-pick").onchange = (e) => e.target.value && go(e.target.value);
     $("#weekstrip").onclick = (e) => { const b = e.target.closest("button[data-d]"); if (b) go(b.dataset.d); };
     $("#day-body").onclick = async (e) => {
+      const ob = e.target.closest("button[data-outcome]");
+      if (ob) {
+        await withBusy(ob, async () => {
+          const r = await api("POST", `doctor/appointments/${encodeURIComponent(ob.dataset.appt)}/outcome`, { outcome: ob.dataset.outcome });
+          if (r.ok) toast(ob.dataset.outcome === "COMPLETED" ? "Marked as attended." : "Marked as no-show.");
+          else toast(errorMessage(r, "Could not update the appointment."), "error");
+          load();
+        });
+        return;
+      }
       const cs = e.target.closest("button[data-cancel-slot]");
       if (cs) {
         if (!window.confirm("Cancel this slot? Every patient booked in it is refunded in full.")) return;
@@ -518,6 +589,7 @@
     const start = isoDateIn(tz);
     const groups = [];
     let firstError = null;
+    await loadApptMap();
     for (let i = 0; i < 7; i++) {
       const d = addDays(start, i);
       const r = await api("GET", EP.schedule, undefined, { date: d });
@@ -530,7 +602,29 @@
         : emptyState(ICON_CAL, "No booked appointments yet", "When patients book your open slots, they'll show up here by day.");
       return;
     }
-    $("#appt-body").innerHTML = groups.map((g) => `<div style="padding:12px 24px 4px;font-weight:700;background:var(--mist);border-top:1px solid var(--line)">${esc(prettyDate(g.d, { year: undefined }))}</div><div class="timeline">${slotRows(g.booked)}</div>`).join("");
+    $("#appt-body").innerHTML = groups.map((g) => `<div style="padding:12px 24px 4px;font-weight:700;background:var(--mist);border-top:1px solid var(--line)">${esc(prettyDate(g.d, { year: undefined }))}</div><div class="timeline">${slotRows(g.booked, true)}</div>`).join("");
+    $("#appt-body").onclick = async (e) => {
+      const cs = e.target.closest("button[data-cancel-slot]");
+      if (cs) {
+        if (!window.confirm("Cancel this slot? Every patient booked in it is refunded in full.")) return;
+        await withBusy(cs, async () => {
+          const r = await api("POST", `doctor/slots/${encodeURIComponent(cs.dataset.cancelSlot)}/cancel`, {});
+          if (r.ok) toast(`Slot cancelled. ${r.data.cancelled_appointments} patient(s) refunded in full.`);
+          else toast(errorMessage(r, "Could not cancel the slot."), "error");
+          pages.appointments();
+        });
+        return;
+      }
+      const ob = e.target.closest("button[data-outcome]");
+      if (ob) {
+        await withBusy(ob, async () => {
+          const r = await api("POST", `doctor/appointments/${encodeURIComponent(ob.dataset.appt)}/outcome`, { outcome: ob.dataset.outcome });
+          if (r.ok) toast(ob.dataset.outcome === "COMPLETED" ? "Marked as attended." : "Marked as no-show.");
+          else toast(errorMessage(r, "Could not update the appointment."), "error");
+          pages.appointments();
+        });
+      }
+    };
   };
 
   /* ---------- Settings ---------- */

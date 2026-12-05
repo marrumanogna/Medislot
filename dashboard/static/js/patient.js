@@ -14,6 +14,8 @@
   };
 
   const pick = (o, ...keys) => { for (const k of keys) if (o && o[k] != null && o[k] !== "") return o[k]; return null; };
+  const photoOf = (d) => pick(d, "photo_url", "photoUrl", "photo");
+  const avatarHtml = (d, name) => `<div class="avatar" style="position:relative;overflow:hidden;border-radius:50%">${esc(initials(name))}${photoOf(d) ? `<img src="${esc(photoOf(d))}" alt="" loading="lazy" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%" onerror="this.remove()">` : ""}</div>`;
   const listOf = (d) => (Array.isArray(d) ? d : d?.items || d?.doctors || d?.appointments || d?.slots || []);
   const ICON_CAL = '<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M3 10h18M8 3v4M16 3v4"/>';
   const ICON_SEARCH = '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>';
@@ -46,7 +48,6 @@
       return;
     }
     const all = listOf(r.data);
-    const now = new Date().toISOString().slice(0, 16);
     const up = all.filter((a) => isUpcoming(a));
     $("#st-up").textContent = up.length;
     $("#st-past").textContent = all.length - up.length;
@@ -58,7 +59,6 @@
     const r = await api("GET", EP.appointments);
     if (!r.ok) { $("#upcoming").innerHTML = problem(r); $("#history").innerHTML = ""; return; }
     const all = listOf(r.data);
-    const now = new Date().toISOString().slice(0, 16);
     const up = all.filter((a) => isUpcoming(a)).sort((a, b) => String(startOf(a)).localeCompare(String(startOf(b))));
     const past = all.filter((a) => !up.includes(a)).sort((a, b) => String(startOf(b)).localeCompare(String(startOf(a))));
     $("#upcoming").innerHTML = up.length ? `<div class="timeline">${up.map((a) => apptCard(a, true)).join("")}</div>` : empty(ICON_CAL, "No upcoming appointments", "Book a time with a doctor and it will show up here.", '<a class="btn btn-primary btn-sm" href="/patient/doctors">Find a doctor</a>');
@@ -131,7 +131,7 @@
     const PAGE_SIZE = 9;
     const tz = "Asia/Kolkata";
     const fmtDay = (iso) => prettyDate(iso, { year: undefined });
-    const seatLabel = (n) => (n > 0 ? `${n} seat${n === 1 ? "" : "s"} free` : "Full");
+    const seatLabel = (n) => (Number(n) > 0 ? `${Number(n)} seat${Number(n) === 1 ? "" : "s"} free` : "Join waitlist");
 
     // Offer only specialisations / cities that exist (the API matches specialisation exactly).
     (async () => {
@@ -161,7 +161,7 @@
           const name = d.full_name || "Doctor";
           const fee = d.fee_from != null ? `From ${money(d.fee_from)}` : "Fee on request";
           const next = d.next_available ? `Next free: ${esc(fmtWhen(d.next_available))}` : "No open slots right now";
-          return `<article class="pcard"><header><div class="avatar">${esc(initials(name))}</div><div><h3>${esc(name)}</h3><span class="muted">${esc(d.specialization || "")}${d.experience_years ? " · " + esc(d.experience_years) + (+d.experience_years === 1 ? " yr" : " yrs") : ""}</span></div></header>
+          return `<article class="pcard"><header>${avatarHtml(d, name)}<div><h3>${esc(name)}</h3><span class="muted">${esc(d.specialization || "")}${d.experience_years ? " · " + esc(d.experience_years) + (+d.experience_years === 1 ? " yr" : " yrs") : ""}</span></div></header>
             <div class="meta"><span>${esc(d.hospital_name || "")}</span><span>${esc(d.hospital_city || "")}</span></div>
             <div class="meta"><span>${next}</span></div>
             <footer><strong>${esc(fee)}</strong><button class="btn btn-ghost btn-sm" type="button" data-i="${i}">View profile &amp; slots</button></footer></article>`;
@@ -295,7 +295,11 @@
       dlgState.keys ||= {}; const key = (dlgState.keys[s.slot_id] ||= (crypto.randomUUID ? crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(16).slice(2)}`));
       const r = await api("POST", EP.appointments, { slot_id: s.slot_id, idempotency_key: key });
       if (r.ok) { delete dlgState.keys[s.slot_id]; toast(r.data.idempotent_replay ? "Already booked: showing your original appointment." : "Appointment booked."); }
-      else { if (r.status !== 409 || r.data?.code !== "REQUEST_IN_PROGRESS") delete dlgState.keys[s.slot_id]; toast(errorMessage(r, "Could not book this slot."), "error"); }
+      else {
+        if (r.status !== 409 || r.data?.code !== "REQUEST_IN_PROGRESS") delete dlgState.keys[s.slot_id];
+        const msg = errorMessage(r, "Could not book this slot.");
+        toast(/full|no seats|capacity/i.test(msg) ? "This slot just filled up. Select it again to join the waitlist." : msg, "error");
+      }
       loadSlots();
     });
     $("#dd-close").onclick = () => dlg.close();
@@ -348,7 +352,6 @@
       else toast(errorMessage(res), "error");
     });
   };
-
 
   const paged = (el, rows, row, size = 20) => {
     let n = size;
