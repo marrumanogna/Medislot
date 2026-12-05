@@ -111,26 +111,35 @@
   function slotRows(slots, reorder) {
     const drafts = slots.filter((s) => s.status === "DRAFT");
     const apptOf = (s) => apptBySlot[s.slot_id];
+    // The schedule API returns slot times in IST, so compare against IST now.
+    const hasStarted = (s) => String(s.slot_start).slice(0, 16) <= nowIn("Asia/Kolkata");
+    const isDone = (s) => ["COMPLETED", "NO_SHOW"].includes(s.appointment_status);
+
+    const badge = (s) => {
+      if (s.status === "BOOKED") {
+        if (!hasStarted(s)) return '<span class="badge badge-blue">Upcoming</span>';
+        if (s.appointment_status === "COMPLETED") return '<span class="badge badge-green">Attended</span>';
+        if (s.appointment_status === "NO_SHOW") return '<span class="badge badge-amber">No-show</span>';
+        return ""; // started but not marked yet: show only the buttons
+      }
+      return statusBadge(s.status);
+    };
     const moveBtns = (s) => {
       if (reorder && ["AVAILABLE", "BOOKED"].includes(s.status)) {
-        return `<span style="margin-left:8px"><button class="btn btn-ghost btn-sm" type="button" data-cancel-slot="${esc(s.slot_id)}">Cancel slot</button></span>`;
+        if (hasStarted(s)) return ""; // no cancelling slots that have already started
+        return `<button class="btn btn-ghost btn-sm" type="button" data-cancel-slot="${esc(s.slot_id)}">Cancel slot</button>`;
       }
       if (!reorder || s.status !== "DRAFT") return "";
       const i = drafts.findIndex((d) => d.slot_id === s.slot_id);
-      //up down slots
-      return `<span style="display:inline-flex;gap:4px;margin-left:8px">
+      return `<span style="display:inline-flex;gap:4px">
         <button class="btn btn-ghost btn-sm" type="button" data-move="up" data-id="${esc(s.slot_id)}" aria-label="Move up" ${i === 0 ? "disabled" : ""}>↑</button>
         <button class="btn btn-ghost btn-sm" type="button" data-move="down" data-id="${esc(s.slot_id)}" aria-label="Move down" ${i === drafts.length - 1 ? "disabled" : ""}>↓</button></span>`;
     };
     const outcomeBtns = (s) => {
       const apptId = s.appointment_id || apptOf(s)?.appointment_id;
-      if (s.status !== "BOOKED" || !apptId) return "";
-      if (s.appointment_status === "COMPLETED") return '<span class="badge badge-green" style="margin-left:8px">Attended</span>';
-      if (s.appointment_status === "NO_SHOW") return '<span class="badge badge-amber" style="margin-left:8px">No-show</span>';
-      if (String(s.slot_start).slice(0, 16) > nowIn(docTz)) return "";
-      return `<span style="display:inline-flex;gap:4px;margin-left:8px">
-        <button class="btn btn-primary btn-sm" type="button" data-outcome="COMPLETED" data-appt="${esc(apptId)}">Attended</button>
-        <button class="btn btn-ghost btn-sm" type="button" data-outcome="NO_SHOW" data-appt="${esc(apptId)}">No-show</button></span>`;
+      if (s.status !== "BOOKED" || !apptId || isDone(s) || !hasStarted(s)) return "";
+      return `<button class="btn btn-primary btn-sm" type="button" data-outcome="COMPLETED" data-appt="${esc(apptId)}">Attended</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-outcome="NO_SHOW" data-appt="${esc(apptId)}">No-show</button>`;
     };
     return slots.map((s) => {
       const pname = s.patient_name || apptOf(s)?.patient_name;
@@ -144,7 +153,7 @@
           <strong>${esc(s.consultation_type)}</strong>
           <span>${pname ? "Patient: " + esc(pname) : "Slot #" + esc(s.slot_id)}</span>
         </div>
-        <div style="display:flex;align-items:center">${statusBadge(s.status)}${moveBtns(s)}${outcomeBtns(s)}</div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end">${badge(s)}${moveBtns(s)}${outcomeBtns(s)}</div>
       </div>`;
     }).join("");
   }
