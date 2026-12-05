@@ -43,7 +43,7 @@
           <div class="field"><label for="p-first">First name</label><input class="input" id="p-first" name="firstName" autocomplete="given-name" required></div>
           <div class="field"><label for="p-last">Last name</label><input class="input" id="p-last" name="lastName" autocomplete="family-name" required></div>
           <div class="field full"><label for="p-email">Email</label><input class="input" id="p-email" name="email" type="email" autocomplete="email" required></div>
-          <div class="field"><label for="p-pw">Password</label><input class="input" id="p-pw" name="password" type="password" autocomplete="new-password" required><span class="hint">At least 10 characters, with a letter and a number.</span></div>
+          <div class="field"><label for="p-pw">Password</label><input class="input" id="p-pw" name="password" type="password" autocomplete="new-password" required><span class="hint">At least 12 characters, with a letter and a number.</span></div>
           <div class="field"><label for="p-pw2">Confirm password</label><input class="input" id="p-pw2" name="confirmPassword" type="password" autocomplete="new-password" required></div>
           <div class="fieldset-title" style="margin-top:8px">About you (optional)</div>
           <div class="field"><label for="p-dob">Date of birth</label><input class="input" id="p-dob" name="dateOfBirth" type="date"></div>
@@ -70,7 +70,7 @@
           <div class="field"><label for="d-first">First name</label><input class="input" id="d-first" name="firstName" autocomplete="given-name" required></div>
           <div class="field"><label for="d-last">Last name</label><input class="input" id="d-last" name="lastName" autocomplete="family-name" required></div>
           <div class="field full"><label for="d-email">Email</label><input class="input" id="d-email" name="email" type="email" autocomplete="email" required></div>
-          <div class="field"><label for="d-pw">Password</label><input class="input" id="d-pw" name="password" type="password" autocomplete="new-password" required><span class="hint">At least 10 characters, with a letter and a number.</span></div>
+          <div class="field"><label for="d-pw">Password</label><input class="input" id="d-pw" name="password" type="password" autocomplete="new-password" required><span class="hint">At least 12 characters, with a letter and a number.</span></div>
           <div class="field"><label for="d-pw2">Confirm password</label><input class="input" id="d-pw2" name="confirmPassword" type="password" autocomplete="new-password" required></div>
         </div>
         <div class="form-grid hidden" data-step="2">
@@ -147,7 +147,7 @@
     if (!f('lastName').value.trim()) bad(f('lastName'), 'Enter your last name.');
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f('email').value.trim())) bad(f('email'), 'Enter a valid email address.');
     const pw = f('password').value;
-    if (pw.length < 10 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)) bad(f('password'), 'Use 10+ characters with a letter and a number.');
+    if (pw.length < 12 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)) bad(f('password'), 'Use 12+ characters with a letter and a number.');
     if (f('confirmPassword').value !== pw) bad(f('confirmPassword'), "Passwords don't match.");
     first?.focus();
     return !first;
