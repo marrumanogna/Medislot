@@ -426,23 +426,33 @@
     const today = isoDateIn(prof?.timezone || "UTC");
     $("#bo-date").min = today;
     let items = [];
+    let pending = null; // date typed in the form but not saved yet
 
     async function loadConflicts() {
       const box = $("#bo-conflict");
       await loadApptMap();
+      const dates = new Set(items.filter((x) => x.blackout_date >= today).map((x) => x.blackout_date));
+      if (pending && pending >= today) dates.add(pending);
       const groups = [];
-      for (const b of items.filter((x) => x.blackout_date >= today)) {
-        const r = await api("GET", EP.schedule, undefined, { date: b.blackout_date });
+      for (const d of [...dates].sort()) {
+        const r = await api("GET", EP.schedule, undefined, { date: d });
         if (!r.ok) continue;
         const booked = (r.data.slots || []).filter((s) => s.status === "BOOKED");
-        if (booked.length) groups.push({ d: b.blackout_date, booked });
+        if (booked.length) groups.push({ d, booked, saved: items.some((x) => x.blackout_date === d) });
       }
       if (!groups.length) { box.classList.add("hidden"); box.innerHTML = ""; return; }
       box.classList.remove("hidden");
-      box.innerHTML = `<strong>Patients already booked on your blackout days</strong>
-        <p class="muted" style="margin:4px 0 8px">Cancel these slots to refund the patients in full.</p>`
+      const waiting = groups.some((g) => !g.saved);
+      box.innerHTML = `<strong>Appointments on ${waiting ? "this date" : "your blackout days"}</strong>
+        <p class="muted" style="margin:4px 0 8px">${waiting ? "Cancel these slots to refund the patients in full, then press Add date again." : "Cancel these slots to refund the patients in full."}</p>`
         + groups.map((g) => `<div style="padding:10px 0 4px;font-weight:700">${esc(prettyDate(g.d, { weekday: "short", year: "numeric", month: "short", day: "numeric" }))}</div><div class="timeline">${slotRows(g.booked, true)}</div>`).join("");
     }
+
+    $("#bo-date").addEventListener("change", (e) => {
+      pending = e.target.value || null;
+      err.classList.add("hidden");
+      loadConflicts();
+    });
 
     $("#bo-conflict").addEventListener("click", async (e) => {
       const cs = e.target.closest("button[data-cancel-slot]");
@@ -452,7 +462,7 @@
           const r = await api("POST", `doctor/slots/${encodeURIComponent(cs.dataset.cancelSlot)}/cancel`, {});
           if (r.ok) toast(`Slot cancelled. ${r.data.cancelled_appointments} patient(s) refunded in full.`);
           else toast(errorMessage(r, "Could not cancel the slot."), "error");
-          loadConflicts();
+          await loadConflicts();
         });
         return;
       }
@@ -462,7 +472,7 @@
           const r = await api("POST", `doctor/appointments/${encodeURIComponent(ob.dataset.appt)}/outcome`, { outcome: ob.dataset.outcome });
           if (r.ok) toast(ob.dataset.outcome === "COMPLETED" ? "Marked as attended." : "Marked as no-show.");
           else toast(errorMessage(r, "Could not update the appointment."), "error");
-          loadConflicts();
+          await loadConflicts();
         });
       }
     });
@@ -484,10 +494,15 @@
       e.preventDefault(); err.classList.add("hidden");
       const date = $("#bo-date").value;
       if (!date) { err.textContent = "Choose a date."; err.classList.remove("hidden"); return; }
+      pending = date;
       await withBusy($("button[type=submit]", form), async () => {
         const res = await api("POST", EP.blackouts, { blackout_date: date, reason: $("#bo-reason").value.trim() || null });
-        if (res.ok) { toast("Blackout date added."); form.reset(); load(); }
-        else { err.textContent = res.status === 409 || res.status === 500 ? "That date may already be blocked. Check the list below." : errorMessage(res); err.classList.remove("hidden"); }
+        if (res.ok) { toast("Blackout date added."); pending = null; form.reset(); load(); }
+        else {
+          err.textContent = errorMessage(res, "Could not add this blackout date.");
+          err.classList.remove("hidden");
+          loadConflicts();
+        }
       });
     });
     body.addEventListener("click", async (e) => {
@@ -499,7 +514,6 @@
     });
     load();
   };
-
   /* ---------- Schedule (day view) ---------- */
   pages.schedule = async () => {
     const prof = await loadProfile();
