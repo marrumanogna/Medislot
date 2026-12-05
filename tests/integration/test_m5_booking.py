@@ -1,6 +1,6 @@
 """Milestone 5 against the DEPLOYED API: concurrency, idempotency, cancellation and refunds.
 
-Mandatory Test 1 (concurrency): 24 simultaneous bookings at a capacity-3 Health Camp slot, exactly 3 succeed.
+Mandatory Test 1 (concurrency): simultaneous bookings at a capacity-3 Health Camp slot, exactly 3 succeed.
 Mandatory Test 2 (idempotency): the same Idempotency-Key replayed creates exactly one appointment.
 Refund windows are read from SSM in production; these tests assume the documented defaults (48/24/6 h, 100/75/50/0 %).
 """
@@ -103,7 +103,7 @@ def test_concurrency_exactly_capacity_bookings_succeed(api, tag, camp):
 
     print("status counts:", dict(Counter(s for s, _, _ in results)),
           "| requests that needed a client retry:", sum(1 for *_, n in results if n))
-    assert Counter(s for s, _, _ in results) == {201: 3, 409: 21}, results
+    assert Counter(s for s, _, _ in results) == {201: 3, 409: len(patients) - 3}, results
     assert {c for s, c, _ in results if s == 409} <= {"SLOT_FULL", "SLOT_BUSY"}
     assert seats_free(api, camp, "10:00") == 0
 
