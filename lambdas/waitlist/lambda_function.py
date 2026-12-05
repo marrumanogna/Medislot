@@ -24,8 +24,16 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from common import logged, body as read_body, config, correlation, dbconn, response
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def to_ist(value):
+    """DB slot times are naive UTC; send IST with offset so the UI shows the right clock time."""
+    return value.replace(tzinfo=timezone.utc).astimezone(IST).isoformat()
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -438,7 +446,7 @@ class WaitlistEngine:
         self.events.publish("AppointmentBooked", {
             "appointment_id": appt_id, "slot_id": int(slot["slot_id"]), "doctor_id": int(slot["doctor_id"]),
             "patient_id": pid, "consultation_type_id": int(slot["consultation_type_id"]),
-            "slot_start": slot["slot_start"].isoformat() + "Z", "fee": str(slot["fee"]), "via": "waitlist"})
+            "slot_start": to_ist(slot["slot_start"]), "fee": str(slot["fee"]), "via": "waitlist"})
         return 201, {"appointment_id": appt_id, "slot_id": int(slot["slot_id"]), "idempotent_replay": False}
 
     def _drop_entry(self, offer):
@@ -489,7 +497,7 @@ class WaitlistEngine:
             slot = repo.get_slot(int(e["slot_id"])) or {}
             row = {"slot_id": int(e["slot_id"]), "status": e["status"], "joined_at": e["joined_at"],
                    "doctor_name": slot.get("doctor_name"), "consultation_type": slot.get("consultation_type"),
-                   "slot_start": slot["slot_start"].isoformat() + "Z" if slot.get("slot_start") else None,
+                   "slot_start": to_ist(slot["slot_start"]) if slot.get("slot_start") else None,
                    "position": None, "offer": None}
             if e["status"] == "WAITING":
                 row["position"] = [w["patient_id"] for w in self.wl.waiting(e["slot_id"])].index(e["patient_id"]) + 1
