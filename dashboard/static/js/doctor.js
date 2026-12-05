@@ -631,8 +631,9 @@
       const r = await api("GET", EP.schedule, undefined, { date: d });
       if (!r.ok) { firstError = firstError || r; continue; }
       const booked = (r.data.slots || []).filter((s) => s.status === "BOOKED");
-      if (booked.length) groups.push({ d, booked });
+      if (booked.length) groups.push({ d, booked: booked.slice().reverse() });
     }
+    groups.reverse(); // latest day first, oldest last
     if (!groups.length) {
       $("#appt-body").innerHTML = firstError ? failBox(firstError, true)
         : emptyState(ICON_CAL, "No booked appointments yet", "When patients book your open slots, they'll show up here by day.");

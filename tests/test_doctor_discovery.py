@@ -84,7 +84,7 @@ def test_injection_text_stays_in_parameters():
 
 def test_pagination_offset_and_limit():
     _, (sql, params) = module.build_search_queries({}, page=3, page_size=20)
-    assert sql.endswith("ORDER BY dp.full_name, dp.user_id LIMIT %s OFFSET %s")
+    assert sql.endswith("ORDER BY dp.user_id DESC LIMIT %s OFFSET %s")
     assert params[-2:] == [20, 40]
 
 
