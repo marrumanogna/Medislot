@@ -46,9 +46,22 @@ def test_is_active_accepts_numbers_and_strings():
 def test_email_is_formatted_text():
     mod = load("notifications")
     subject, text, body = mod.compose("AppointmentCancelled", "patient", {
-        "appointment_id": 7, "slot_start": "2026-12-01T10:00:00+05:30", "status": "CANCELLED_BY_DOCTOR",
-        "refund_amount": "500.00", "refund_percent": 100})
-    assert subject == "MediSlot: Appointment cancelled"
-    assert body.startswith("Hello,") and "Tue 01 Dec 2026, 10:00 AM (UTC+05:30)" in body
-    assert "Refund" in body and body.rstrip().endswith("please do not reply.")
-    assert "{" not in body
+        "appointment_id": 7, "status": "CANCELLED_BY_DOCTOR", "tier": "DOCTOR_CANCELLED", "doctor_name": "Dr. Anita Sharma",
+        "consultation_type": "General Consultation", "refund_amount": "500.00", "refund_percent": 100})
+    assert subject == "MediSlot - Appointment Cancelled"
+    assert body.startswith("MEDISLOT  |  CANCELLED") and "Doctor            : Dr. Anita Sharma" in body
+    assert "Consultation type : General Consultation" in body and "REFUND" in body and "500.00" in body
+    assert body.rstrip().endswith("Please do not reply.") and "{" not in body
+
+
+def test_times_are_shown_in_ist_with_names_and_location():
+    mod = load("notifications")
+    d = {"appointment_id": 9, "slot_start": "2026-12-10T04:30:00Z", "doctor_name": "Dr. Anita Sharma", "patient_name": "Rahul Verma",
+         "consultation_type": "General Consultation", "hospital_name": "City Care Hospital", "hospital_address": "14 MG Road", "hours_before": 2}
+    _, _, b = mod.compose("ReminderDue", "patient", d)
+    assert "10:00 AM IST" in b and "Thursday, 10 December 2026" in b and "City Care Hospital" in b and "14 MG Road" in b
+    assert "2-Hour" in mod.compose("ReminderDue", "patient", d)[0]
+    _, _, b = mod.compose("AppointmentBooked", "doctor", d)
+    assert "Patient           : Rahul Verma" in b and "LOCATION" not in b
+    _, _, b = mod.compose("AppointmentBooked", "patient", {"appointment_id": 1, "slot_start": "2026-12-10T04:30:00Z"})
+    assert "None" not in b and "Doctor" not in b

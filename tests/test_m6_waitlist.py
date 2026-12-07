@@ -49,7 +49,7 @@ class WL:
     def __init__(self):
         self.lock, self.rows = threading.Lock(), {}
 
-    def join(self, slot_id, pid, now, slot_start=None):
+    def join(self, slot_id, pid, now, slot_start=None, extra=None):
         e = {"slot_id": str(slot_id), "waitlist_entry": f"{now.isoformat(timespec='microseconds')}#{pid:012d}",
              "patient_id": str(pid), "joined_at": now.isoformat(timespec="microseconds"), "status": "WAITING"}
         if slot_start:

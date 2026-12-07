@@ -91,8 +91,14 @@ def run_reminders(cur, log, now=None, publisher=publish, hours=None, catchup=Non
     logger.info("Reminder run started: env=%s now=%s hours=%s catchup_minutes=%s", ENV, now.isoformat(), list(hours), catchup)
     for h in hours:
         upper, lower = now + timedelta(hours=h), now + timedelta(hours=h) - timedelta(minutes=catchup)
-        cur.execute("SELECT appointment_id, patient_id, doctor_id, slot_start FROM appointments "
-                    "WHERE status = 'CONFIRMED' AND slot_start > %s AND slot_start <= %s AND slot_start > %s",
+        cur.execute("SELECT a.appointment_id, a.patient_id, a.doctor_id, a.slot_start, "
+                    "dp.full_name AS doctor_name, dp.hospital_name, dp.hospital_address, "
+                    "c.name AS consultation_type, pt.full_name AS patient_name "
+                    "FROM appointments a "
+                    "LEFT JOIN doctor_profiles dp ON dp.user_id = a.doctor_id "
+                    "LEFT JOIN consultation_catalogue c ON c.consultation_type_id = a.consultation_type_id "
+                    "LEFT JOIN patients pt ON pt.patient_id = a.patient_id "
+                    "WHERE a.status = 'CONFIRMED' AND a.slot_start > %s AND a.slot_start <= %s AND a.slot_start > %s",
                     (now, upper, lower))
         due = cur.fetchall()
         logger.info("Reminder window: hours_before=%s window=(%s, %s] appointments_due=%s", h, lower.isoformat(), upper.isoformat(), len(due))
@@ -105,7 +111,8 @@ def run_reminders(cur, log, now=None, publisher=publish, hours=None, catchup=Non
             try:
                 publisher({"appointment_id": int(a["appointment_id"]), "patient_id": int(a["patient_id"]),
                            "doctor_id": int(a["doctor_id"]), "slot_start": a["slot_start"].isoformat() + "Z",
-                           "hours_before": h, "interval": interval})
+                           "hours_before": h, "interval": interval,
+                           **{k: str(a[k]) for k in ("doctor_name", "patient_name", "consultation_type", "hospital_name", "hospital_address") if a.get(k)}})
             except Exception:
                 logger.exception("Reminder publish failed, dispatch claim released: key=%s", key)
                 log.release(key)
