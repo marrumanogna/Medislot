@@ -35,7 +35,7 @@
   const apptCard = (a, full = false) => {
     const status = String(pick(a, "status") || "CONFIRMED");
     const cls = (status === "CONFIRMED" || status === "BOOKED") ? "badge-blue" : status === "COMPLETED" ? "badge-green" : status === "NO_SHOW" ? "badge-amber" : "badge-grey";
-    return `<div class="tl-row" style="grid-template-columns:1fr auto"><div class="tl-body"><strong>${esc(pick(a, "doctorName", "doctor_name") || "Appointment")}</strong><span>${esc(fmtWhen(startOf(a)))}${pick(a, "consultationType", "consultation_type") ? " · " + esc(pick(a, "consultationType", "consultation_type")) : ""}</span></div><span style="display:flex;gap:8px;align-items:center"><span class="badge ${cls}">${esc(status.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()))}</span>${full && isUpcoming(a) ? `<button class="btn btn-ghost btn-sm" type="button" data-resched="${esc(a.appointment_id)}">Reschedule</button>` : ""}${isUpcoming(a) ? `<button class="btn btn-ghost btn-sm" type="button" data-cancel="${esc(a.appointment_id)}">Cancel</button>` : ""}</span></div>`
+    return `<div class="tl-row" style="grid-template-columns:1fr auto"><div class="tl-body"><strong>${esc(pick(a, "doctorName", "doctor_name") || "Appointment")}</strong><span>${esc(fmtWhen(startOf(a)))}${pick(a, "consultationType", "consultation_type") ? " · " + esc(pick(a, "consultationType", "consultation_type")) : ""}</span></div><span style="display:flex;gap:8px;align-items:center"><span class="badge ${cls}">${esc(status.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()))}</span>${full ? `<button class="btn btn-ghost btn-sm" type="button" data-details="${esc(a.appointment_id)}">View details</button>` : ""}${full && isUpcoming(a) ? `<button class="btn btn-ghost btn-sm" type="button" data-resched="${esc(a.appointment_id)}">Reschedule</button>` : ""}${isUpcoming(a) ? `<button class="btn btn-ghost btn-sm" type="button" data-cancel="${esc(a.appointment_id)}">Cancel</button>` : ""}</span></div>`
       .replace("</span></div><span", "</span>" + refundLine(a) + "</div><span");
   };
 
@@ -102,7 +102,29 @@
       if (!r.ok) { toast(errorMessage(r, "Could not reschedule."), "error"); if (r.status === 409) rsLoad(); return; }
       toast("Appointment rescheduled."); rsDlg.close(); render();
     });
+    const dtDlg = $("#dt-dlg");
+    const longWhen = (iso) => { if (!iso) return null; const d = String(iso); return `${prettyDate(d.slice(0, 10))} · ${time12(d.slice(11, 16))}`; };
+    const minutesBetween = (a, b) => { const m = Math.round((new Date(b) - new Date(a)) / 60000); return Number.isFinite(m) && m > 0 ? m : null; };
+    const kv = (title, rows) => { rows = rows.filter(([, v]) => v != null && v !== ""); return rows.length ? `<section class="kv-group"><h3>${esc(title)}</h3><dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl></section>` : ""; };
+    const showDetails = (a) => {
+      const status = String(a.status || "CONFIRMED");
+      const cls = isOpen(a) ? "badge-blue" : status === "COMPLETED" ? "badge-green" : status === "NO_SHOW" ? "badge-amber" : "badge-grey";
+      const dur = minutesBetween(a.slot_start, a.slot_end);
+      const end = a.slot_end ? time12(String(a.slot_end).slice(11, 16)) : null;
+      const refund = a.refund ? `${money(a.refund.amount)} (${a.refund.percent}%)` : null;
+      $("#dt-sub").innerHTML = `Appointment #${esc(a.appointment_id)} <span class="badge ${cls}" style="margin-left:6px">${esc(status.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()))}</span>`;
+      $("#dt-body").innerHTML =
+        kv("Visit", [["Date", esc(prettyDate(String(a.slot_start).slice(0, 10)))], ["Time", esc(time12(String(a.slot_start).slice(11, 16))) + (end ? ` – ${esc(end)}` : "") + " IST"], ["Duration", dur ? `${dur} minutes` : null], ["Consultation type", esc(a.consultation_type)]]) +
+        kv("Doctor", [["Name", esc(a.doctor_name)]]) +
+        kv("Location", [["Hospital", esc(a.hospital_name)], ["Address", esc(a.hospital_address)]]) +
+        kv("Payment", [["Consultation fee", esc(money(a.fee))], ["Refund", esc(refund)]]) +
+        kv("Booking", [["Booked on", esc(longWhen(a.booked_at))], ["Times rescheduled", esc(a.reschedules_used)], ["Cancelled on", esc(longWhen(a.cancelled_at))], ["Cancellation reason", esc(a.cancel_reason)]]);
+      dtDlg.showModal();
+    };
+    $("#dt-close").onclick = () => dtDlg.close();
     document.body.onclick = async (e) => {
+      const db = e.target.closest("button[data-details]");
+      if (db) { const a = all.find((x) => String(x.appointment_id) === db.dataset.details); if (a) showDetails(a); return; }
       const rb = e.target.closest("button[data-resched]");
       if (rb) {
         const a = all.find((x) => String(x.appointment_id) === rb.dataset.resched); if (!a) return;

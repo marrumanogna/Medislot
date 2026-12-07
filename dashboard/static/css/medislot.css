@@ -922,3 +922,15 @@ dialog form, dialog .dlg { display: grid; }
 .slot-pick button:disabled { opacity: .5; cursor: not-allowed; }
 .slot-pick button:disabled:hover { border-color: var(--line-strong); }
 .slot-pick button[data-full] { background: var(--amber-wash, #fff7e6); border-style: dashed; }
+
+
+/* Appointment details dialog */
+.kv-group h3 { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+
+.kv { display: grid; grid-template-columns: 150px 1fr; gap: 8px 16px; margin: 0; padding: 12px 14px; background: var(--mist); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+
+.kv dt { color: var(--muted); font-size: 13.5px; }
+
+.kv dd { margin: 0; font-weight: 600; word-break: break-word; }
+
+@media (max-width: 480px) { .kv { grid-template-columns: 1fr; gap: 2px; } .kv dd { margin-bottom: 8px; } }

@@ -584,6 +584,10 @@ def appointment_view(a, role="PATIENT"):
         "status": a["status"],
         "reschedules_used": int(a.get("reschedule_count") or 0),
         "cancel_reason": a.get("cancel_reason"),
+        "hospital_name": a.get("hospital_name"),
+        "hospital_address": a.get("hospital_address"),
+        "booked_at": to_ist(a["booked_at"]) if isinstance(a.get("booked_at"), datetime) else None,
+        "cancelled_at": to_ist(a["cancelled_at"]) if isinstance(a.get("cancelled_at"), datetime) else None,
         "refund": None,
     }
     if role == "DOCTOR":
