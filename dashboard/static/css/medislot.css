@@ -934,3 +934,17 @@ dialog form, dialog .dlg { display: grid; }
 .kv dd { margin: 0; font-weight: 600; word-break: break-word; }
 
 @media (max-width: 480px) { .kv { grid-template-columns: 1fr; gap: 2px; } .kv dd { margin-bottom: 8px; } }
+
+
+/* Fully booked slots */
+.slot-pick button.is-full { border-style: dashed; background: var(--amber-wash); border-color: #e8c98f; }
+
+.slot-pick button.is-full:hover { border-color: var(--amber); }
+
+.slot-pick button.is-full[aria-pressed="true"] { background: var(--amber-wash); border-color: var(--amber); color: var(--amber); }
+
+.slot-pick button small.full-tag { color: var(--amber); font-weight: 700; }
+
+.slot-pick button.is-mine { background: #eef2f6; border-color: var(--line-strong); color: var(--muted); }
+
+.slot-pick button.is-mine[aria-pressed="true"] { border-color: var(--muted); }

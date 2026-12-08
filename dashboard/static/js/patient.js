@@ -151,6 +151,9 @@
     const tz = "Asia/Kolkata";
     const fmtDay = (iso) => prettyDate(iso, { year: undefined });
     const seatLabel = (n) => (Number(n) > 0 ? `${Number(n)} seat${Number(n) === 1 ? "" : "s"} free` : "Join waitlist");
+    const isMine = (s) => dlgState.mine.has(String(s.slot_id));
+    const chipLabel = (s) => (isMine(s) ? "Full" : seatLabel(s.seats_free));
+    const dayLabel = (n) => (Number(n) > 0 ? seatLabel(n) : "All slots full");
 
     // Offer only specialisations / cities that exist (the API matches specialisation exactly).
     (async () => {
@@ -202,7 +205,7 @@
     search(1);
 
     /* ------------------------------------------------------- profile + slot dialog */
-    const dlgState = { id: null, from: null, slots: [], chosen: null };
+    const dlgState = { id: null, from: null, slots: [], chosen: null, mine: new Set() };
     const body = $("#dd-body");
 
     const renderProfile = (p) => {
@@ -242,17 +245,21 @@
       data.items.forEach((s, i) => (byDay[s.date] ||= []).push([s, i]));
       return Object.keys(byDay).sort().map((day) => {
         const d = data.days.find((x) => x.date === day);
-        return `<div class="slot-day"><div class="slot-day-head"><strong>${esc(fmtDay(day))}</strong><span class="muted">${esc(d ? seatLabel(d.free_seats) : "")}</span></div>
+        return `<div class="slot-day"><div class="slot-day-head"><strong>${esc(fmtDay(day))}</strong><span class="muted">${esc(d ? dayLabel(d.free_seats) : "")}</span></div>
           <div class="slot-pick" role="group" aria-label="Slots on ${esc(fmtDay(day))}">${byDay[day].map(([s, i]) =>
-              `<button type="button" data-s="${i}" aria-pressed="false" title="${esc(s.consultation_type)} · ${esc(s.duration_minutes)} min · ${esc(money(s.fee))}">
-              <span>${esc(time12(s.slot_start.slice(11, 16)))}</span><small>${esc(s.consultation_type || "Consultation")}</small><small>${esc(seatLabel(s.seats_free))}</small></button>`).join("")}</div></div>`;
+              `<button type="button" data-s="${i}" aria-pressed="false" class="${Number(s.seats_free) > 0 ? "" : isMine(s) ? "is-mine" : "is-full"}" title="${isMine(s) ? "You booked this slot. " : Number(s.seats_free) > 0 ? "" : "Fully booked - join the waitlist. "}${esc(s.consultation_type)} · ${esc(s.duration_minutes)} min · ${esc(money(s.fee))}">
+              <span>${esc(time12(s.slot_start.slice(11, 16)))}</span><small>${esc(s.consultation_type || "Consultation")}</small><small class="${Number(s.seats_free) > 0 || isMine(s) ? "" : "full-tag"}">${esc(chipLabel(s))}</small></button>`).join("")}</div></div>`;
       }).join("");
     };
 
     async function loadSlots() {
       const target = $("#slots-area");
       target.innerHTML = '<div class="skeleton"></div><div class="skeleton" style="width:60%"></div>';
-      const r = await api("GET", `${EP.doctors}/${dlgState.id}/slots`, undefined, { from: dlgState.from, to: addDays(dlgState.from, 6) });
+      const [r, mine] = await Promise.all([
+        api("GET", `${EP.doctors}/${dlgState.id}/slots`, undefined, { from: dlgState.from, to: addDays(dlgState.from, 6) }),
+        api("GET", EP.appointments),
+      ]);
+      dlgState.mine = new Set(mine.ok ? listOf(mine.data).filter(isOpen).map((a) => String(a.slot_id)) : []);
       target.innerHTML = r.ok ? renderSlots(r.data) : problem(r);
     }
 
@@ -286,11 +293,12 @@
       dlgState.chosen = dlgState.slots[+b.dataset.s];
       body.querySelectorAll("[data-s]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       const s = dlgState.chosen;
-      $("#dd-pick").textContent = `Selected: ${fmtWhen(s.slot_start)} · ${s.consultation_type}`;
       const full = Number(s.seats_free) <= 0;
-      $("#dd-book").disabled = false;
-      $("#dd-book").textContent = full ? "Join waitlist" : "Book this slot";
-      $("#dd-book").title = full ? "Join the queue for this fully booked slot" : "";
+      $("#dd-pick").textContent = `Selected: ${fmtWhen(s.slot_start)} · ${s.consultation_type}${full ? " · Full" : ""}`;
+      const mine = isMine(s);
+      $("#dd-book").disabled = mine;
+      $("#dd-book").textContent = mine ? "Booked by you" : full ? "Join waitlist" : "Book this slot";
+      $("#dd-book").title = mine ? "You already hold this slot" : full ? "Join the queue for this fully booked slot" : "";
     });
     body.addEventListener("change", (e) => {
       if (e.target.id !== "slot-from" || !e.target.value) return;
