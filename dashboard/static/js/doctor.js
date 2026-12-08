@@ -427,6 +427,7 @@
     $("#bo-date").min = today;
     let items = [];
     let pending = null; // date typed in the form but not saved yet
+    let conflictSlots = []; // every booked slot listed in the conflict box
 
     async function loadConflicts() {
       const box = $("#bo-conflict");
@@ -440,11 +441,13 @@
         const booked = (r.data.slots || []).filter((s) => s.status === "BOOKED");
         if (booked.length) groups.push({ d, booked, saved: items.some((x) => x.blackout_date === d) });
       }
+      conflictSlots = groups.flatMap((g) => g.booked.map((s) => s.slot_id));
       if (!groups.length) { box.classList.add("hidden"); box.innerHTML = ""; return; }
       box.classList.remove("hidden");
       const waiting = groups.some((g) => !g.saved);
       box.innerHTML = `<strong>Appointments on ${waiting ? "this date" : "your blackout days"}</strong>
-        <p class="muted" style="margin:4px 0 8px">${waiting ? "Cancel these slots to refund the patients in full, then press Add date again." : "Cancel these slots to refund the patients in full."}</p>`
+        <p class="muted" style="margin:4px 0 8px">${waiting ? "Cancel these slots to refund the patients in full, then press Add date again." : "Cancel these slots to refund the patients in full."}</p>
+        <button class="btn btn-danger btn-sm" type="button" data-cancel-all>Cancel all ${conflictSlots.length} slot${conflictSlots.length === 1 ? "" : "s"}</button>`
         + groups.map((g) => `<div style="padding:10px 0 4px;font-weight:700">${esc(prettyDate(g.d, { weekday: "short", year: "numeric", month: "short", day: "numeric" }))}</div><div class="timeline">${slotRows(g.booked, true)}</div>`).join("");
     }
 
@@ -455,6 +458,23 @@
     });
 
     $("#bo-conflict").addEventListener("click", async (e) => {
+      const all = e.target.closest("button[data-cancel-all]");
+      if (all) {
+        const ids = [...conflictSlots];
+        if (!ids.length || !window.confirm(`Cancel all ${ids.length} slot${ids.length === 1 ? "" : "s"}? Every patient booked in them is refunded in full.`)) return;
+        await withBusy(all, async () => {
+          let slots = 0, patients = 0, failed = 0, lastError = "";
+          for (const id of ids) {
+            const r = await api("POST", `doctor/slots/${encodeURIComponent(id)}/cancel`, {});
+            if (r.ok) { slots += 1; patients += Number(r.data.cancelled_appointments) || 0; }
+            else { failed += 1; lastError = errorMessage(r, "Could not cancel the slot."); }
+          }
+          if (slots) toast(`${slots} slot${slots === 1 ? "" : "s"} cancelled. ${patients} patient(s) refunded in full.`);
+          if (failed) toast(`${failed} slot${failed === 1 ? "" : "s"} could not be cancelled. ${lastError}`, "error");
+          await loadConflicts();
+        });
+        return;
+      }
       const cs = e.target.closest("button[data-cancel-slot]");
       if (cs) {
         if (!window.confirm("Cancel this slot? Every patient booked in it is refunded in full.")) return;
