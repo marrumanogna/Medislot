@@ -1,0 +1,24 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PassMediSlotDevLambdaExecutionRoles",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": [
+        "arn:aws:iam::375428012624:role/MediSlot-dev-AppointmentsRole",
+        "arn:aws:iam::375428012624:role/MediSlot-dev-AuthorizerRole",
+        "arn:aws:iam::375428012624:role/MediSlot-dev-DbMigrateRole",
+        "arn:aws:iam::375428012624:role/MediSlot-dev-DoctorDiscoveryRole",
+        "arn:aws:iam::375428012624:role/MediSlot-dev-DoctorProfileRole",
+        "arn:aws:iam::375428012624:role/MediSlot-dev-DoctorRegisterRole",
+        "arn:aws:iam::375428012624:role/MediSlot-dev-DoctorSlotManagementRole"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "lambda.amazonaws.com"
+        }
+      }
+    }
+  ]
+}

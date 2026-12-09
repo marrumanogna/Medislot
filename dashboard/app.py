@@ -29,13 +29,12 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = os.environ.get("SESSION_COOKIE_SECURE") == "1"
 app.config["MAX_CONTENT_LENGTH"] = 6 * 1024 * 1024  # profile photos are capped at 5 MB
 
-Session(app)
+Session(app) #activates
 
 ROLES = ("doctor", "patient")
 PHOTO_TYPES = {"image/jpeg", "image/png", "image/webp"}
 MAX_PHOTO_BYTES = 5 * 1024 * 1024
 
-# Which API paths each portal may reach through /api/<path>.
 PROXY_ALLOWED = {
     "DOCTOR": ("doctor/",),
     "PATIENT": ("patient/", "patients/", "doctors", "appointments", "slots", "waitlist-offers"),
@@ -48,7 +47,7 @@ SAFE_PATH = re.compile(r"^[A-Za-z0-9_\-/]+$")
 # --------------------------------------------------------------------------- #
 def csrf_token():
     if "csrf" not in session:
-        session["csrf"] = secrets.token_urlsafe(32)
+        session["csrf"] = secrets.token_urlsafe(32) #create
     return session["csrf"]
 
 
@@ -100,7 +99,7 @@ def portal_required(role):
 
 
 # --------------------------------------------------------------------------- #
-# Public pages
+# Public pages everyone can access
 # --------------------------------------------------------------------------- #
 @app.route("/")
 def landing():
@@ -145,8 +144,9 @@ def login():
                 json={"refreshToken": data.get("refreshToken")})
         return fail(f"These credentials belong to a {actual} account. "
                     f"Switch to {actual.title()} above to sign in.", 403)
-
+#----------------------------------------------------------
     session.clear()
+    """stores the access and refresh tokens in the Flask session."""
     api.store_tokens(session, data)
     session["user_id"] = data["userId"]
     session["role"] = data["role"]
@@ -178,8 +178,7 @@ def register_submit(role):
     status, data = api.raw("POST", f"auth/register/{role}", json=payload)
     return jsonify(data), status
 
-
-# Compatibility with the original routes.
+"""old url to new common page"""
 @app.route("/doctor/login")
 def doctor_login_legacy():
     return redirect(url_for("login", role="doctor"))
@@ -210,10 +209,12 @@ DOCTOR_PAGES = {
     "doctor_blackouts": ("/doctor/blackouts", "blackouts", "Blackout dates"),
     "doctor_schedule": ("/doctor/schedule", "schedule", "Schedule"),
     "doctor_appointments": ("/doctor/appointments", "appointments", "Appointments"),
+    "doctor_history": ("/doctor/history", "history", "History"),
+    "doctor_refunds": ("/doctor/refunds", "refunds", "Refunds"),
     "doctor_settings": ("/doctor/settings", "settings", "Settings"),
 }
 
-
+#pages = List of pages they can visit. doc and patient
 def _register_portal_pages(role, pages):
     for endpoint, (rule, page, title) in pages.items():
         def make(page=page, title=title):
@@ -229,6 +230,8 @@ PATIENT_PAGES = {
     "patient_home": ("/patient", "overview", "Overview"),
     "patient_doctors": ("/patient/doctors", "doctors", "Find a doctor"),
     "patient_appointments": ("/patient/appointments", "appointments", "My appointments"),
+    "patient_history": ("/patient/history", "history", "History"),
+    "patient_refunds": ("/patient/refunds", "refunds", "Refunds"),
     "patient_waitlists": ("/patient/waitlists", "waitlists", "My waitlists"),
     "patient_profile": ("/patient/profile", "profile", "My profile"),
 }
@@ -244,6 +247,7 @@ def doctor_dashboard_legacy():
 
 # --------------------------------------------------------------------------- #
 # Authenticated API proxy used by the dashboards' JavaScript
+#connects the dashboard JavaScript to your backend APIs.
 # --------------------------------------------------------------------------- #
 @app.route("/api/<path:path>", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
 def api_proxy(path):
@@ -268,6 +272,7 @@ def api_proxy(path):
         session.clear()
         return jsonify(message="Your session has ended. Please sign in again.", sessionExpired=True), 401
     return jsonify(data), status
+
 @app.route("/doctor-photo", methods=["GET"])
 @portal_required("doctor")
 def doctor_photo_view():
@@ -295,6 +300,7 @@ def doctor_photo_view():
         return jsonify(message="No profile photo found."), 404
 
     return jsonify(photo_url=photo_url), 200
+
 @app.route("/doctor-photo", methods=["POST"])
 @portal_required("doctor")
 def doctor_photo():

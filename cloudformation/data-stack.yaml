@@ -8,10 +8,15 @@ Parameters:
     Default: dev
     AllowedValues: [dev, test, prod]
 
-  BucketSuffix:
+  ArtifactBucketSuffix:
     Type: String
-    Description: Unique suffix generated for each new stack deployment
+    Description: Unique suffix generated for each deployment
     Default: initial
+
+  DoctorPhotosBucketSuffix:
+    Type: String
+    Description: Stable suffix for the persistent doctor photos bucket
+    Default: r20261126-01
 
 Conditions:
   IsNotProd: !Not [!Equals [!Ref Environment, prod]]
@@ -91,6 +96,8 @@ Resources:
     Properties:
       TableName: !Sub 'MediSlot-${Environment}-Idempotency'
       BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
       AttributeDefinitions:
         - AttributeName: idempotency_key
           AttributeType: S
@@ -108,6 +115,8 @@ Resources:
     Properties:
       TableName: !Sub 'MediSlot-${Environment}-AuthTokens'
       BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
       AttributeDefinitions:
         - AttributeName: token_key
           AttributeType: S
@@ -129,6 +138,8 @@ Resources:
     Properties:
       TableName: !Sub 'MediSlot-${Environment}-Waitlist'
       BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
       AttributeDefinitions:
         - AttributeName: slot_id
           AttributeType: S
@@ -160,6 +171,8 @@ Resources:
     Properties:
       TableName: !Sub 'MediSlot-${Environment}-HoldOffers'
       BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
       AttributeDefinitions:
         - AttributeName: slot_id
           AttributeType: S
@@ -194,6 +207,8 @@ Resources:
     Properties:
       TableName: !Sub 'MediSlot-${Environment}-NotificationLog'
       BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
       AttributeDefinitions:
         - AttributeName: dispatch_key
           AttributeType: S
@@ -211,7 +226,7 @@ Resources:
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
-      BucketName: !Sub 'medislot-${Environment}-doctor-photos-${BucketSuffix}-${AWS::AccountId}-${AWS::Region}'
+      BucketName: !Sub 'medislot-${Environment}-doctor-photos-${DoctorPhotosBucketSuffix}-${AWS::AccountId}-${AWS::Region}'
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -229,7 +244,7 @@ Resources:
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
-      BucketName: !Sub 'medislot-${Environment}-artifacts-${BucketSuffix}-${AWS::AccountId}'
+      BucketName: !Sub 'medislot-${Environment}-artifacts-${ArtifactBucketSuffix}-${AWS::AccountId}'
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true

@@ -56,4 +56,4 @@ def test_doctor_registration_endpoint():
         )
 
     except requests.RequestException as error:
-    pytest.skip(f"API unavailable; skipping integration test: {error}")
+        pytest.skip(f"API unavailable; skipping integration test: {error}")

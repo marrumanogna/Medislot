@@ -1,4 +1,4 @@
-﻿name: MediSlot Milestone 2 CI and Deployment
+name: MediSlot Milestone 2 CI and Deployment
 
 on:
   pull_request:
@@ -7,6 +7,7 @@ on:
   push:
     branches: 
       - main
+      - master
       - feature/milestone-2
       - feature/milestone-4
       - feature/milestone-5
@@ -94,7 +95,7 @@ jobs:
   deploy:
     name: deploy
     needs: ci
-    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/milestone-5' || github.ref == 'refs/heads/feature/m6-reschedule-waitlist-notifications') && github.event_name != 'pull_request'
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/feature/milestone-5' || github.ref == 'refs/heads/feature/m6-reschedule-waitlist-notifications') && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
 
     steps:
@@ -132,7 +133,7 @@ jobs:
       - name: Verify OIDC identity
         run: aws sts get-caller-identity
 
-      - name: Verify deployment region and stacks
+      - name: Verify deployment region
         shell: bash
         run: |
           set -euo pipefail
@@ -141,12 +142,6 @@ jobs:
           echo "Environment: $ENVIRONMENT"
 
           aws sts get-caller-identity
-
-          aws cloudformation list-stacks \
-            --region "$AWS_REGION" \
-            --query "StackSummaries[?StackName=='medislot-${ENVIRONMENT}-data'].[StackName,StackStatus]" \
-            --output table
-
       # The initial IAM bootstrap must be deployed by an authorized
       # AWS administrator before this step can run successfully.
       - name: Deploy IAM permissions stack
@@ -317,13 +312,15 @@ jobs:
         run: |
           set -euo pipefail
 
-          BUCKET_SUFFIX="r20261114"
+          BUCKET_SUFFIX="r${GITHUB_REPOSITORY_ID}-${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}"
+          echo "BUCKET_SUFFIX=${BUCKET_SUFFIX}" >> "$GITHUB_ENV"
 
           python scripts/deploy_stack.py \
             cloudformation/data-stack.yaml \
             "medislot-${ENVIRONMENT}-data" \
             "Environment=${ENVIRONMENT}" \
-            "BucketSuffix=${BUCKET_SUFFIX}"
+            "ArtifactBucketSuffix=${BUCKET_SUFFIX}" \
+            "DoctorPhotosBucketSuffix=r20261126-01"
 
       - name: Copy existing S3 data
         shell: bash
@@ -333,26 +330,52 @@ jobs:
           ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 
           OLD_ARTIFACTS="medislot-${ENVIRONMENT}-artifacts-initial-${ACCOUNT}"
-          NEW_ARTIFACTS="medislot-${ENVIRONMENT}-artifacts-r20261114-${ACCOUNT}"
+          NEW_ARTIFACTS="medislot-${ENVIRONMENT}-artifacts-${BUCKET_SUFFIX}-${ACCOUNT}"
 
           OLD_PHOTOS="medislot-${ENVIRONMENT}-doctor-photos-initial-${ACCOUNT}-${AWS_REGION}"
-          NEW_PHOTOS="medislot-${ENVIRONMENT}-doctor-photos-r20261114-${ACCOUNT}-${AWS_REGION}"
+          NEW_PHOTOS="medislot-${ENVIRONMENT}-doctor-photos-r20261126-01-${ACCOUNT}-${AWS_REGION}"
 
-          echo "Copying existing Lambda artifacts..."
-          aws s3 sync \
-            "s3://${OLD_ARTIFACTS}" \
-            "s3://${NEW_ARTIFACTS}" \
-            --region "$AWS_REGION" \
-            --only-show-errors
+          copy_if_source_exists() {
+            local source="$1"
+            local destination="$2"
+            local error_output
 
-          echo "Copying existing doctor photos..."
-          aws s3 sync \
-            "s3://${OLD_PHOTOS}" \
-            "s3://${NEW_PHOTOS}" \
-            --region "$AWS_REGION" \
-            --only-show-errors
+            if ! aws s3api head-bucket \
+              --bucket "$destination" \
+              --region "$AWS_REGION" >/dev/null 2>&1; then
+              echo "::error::Destination bucket missing or inaccessible: $destination"
+              return 1
+            fi
 
-          echo "Existing S3 data copied successfully."
+            if error_output=$(aws s3api head-bucket \
+              --bucket "$source" \
+              --region "$AWS_REGION" 2>&1); then
+
+              echo "Copying $source to $destination..."
+
+              aws s3 sync \
+                "s3://${source}" \
+                "s3://${destination}" \
+                --region "$AWS_REGION" \
+                --only-show-errors
+
+            elif grep -Eqi '404|NoSuchBucket|Not Found' <<< "$error_output"; then
+
+              echo "::notice::Legacy source bucket does not exist. Skipping: $source"
+
+            else
+              echo "$error_output" >&2
+              return 1
+            fi
+          }
+
+          echo "Checking existing Lambda artifacts..."
+          copy_if_source_exists "$OLD_ARTIFACTS" "$NEW_ARTIFACTS"
+
+          echo "Checking existing doctor photos..."
+          copy_if_source_exists "$OLD_PHOTOS" "$NEW_PHOTOS"
+
+          echo "S3 data migration checks completed."
 
       - name: Package and upload Lambda code
         shell: bash
@@ -360,7 +383,7 @@ jobs:
           set -euo pipefail
 
           AWS_ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
-          BUCKET="medislot-${ENVIRONMENT}-artifacts-r20261114-${AWS_ACCOUNT_ID}"
+          BUCKET="medislot-${ENVIRONMENT}-artifacts-${BUCKET_SUFFIX}-${AWS_ACCOUNT_ID}"
 
           for fn in register login refresh logout authorizer rds_check doctor_profile consultation_types availability_patterns blackout_dates slot_materialiser doctor_schedule doctor_slot_management patient_profile doctor_discovery appointments waitlist notifications scheduled_jobs db_migrate; do
             tmp="$(mktemp -d)"
@@ -378,6 +401,7 @@ jobs:
             # Install shared database dependencies used by Lambda functions
             pip install --quiet \
             PyMySQL==1.1.1 \
+            aws-xray-sdk \
             cryptography \
             -t "$tmp"
 
@@ -404,6 +428,9 @@ jobs:
 
       - name: Deploy authentication API stack
         shell: bash
+        env:
+          NOTIFY_PATIENT_EMAIL: ${{ secrets.NOTIFY_PATIENT_EMAIL }}
+          NOTIFY_DOCTOR_EMAIL: ${{ secrets.NOTIFY_DOCTOR_EMAIL }}
         run: |
           set -euo pipefail
 
@@ -413,9 +440,11 @@ jobs:
             cloudformation/auth-stack.yaml \
             "medislot-${ENVIRONMENT}-auth" \
             "Environment=${ENVIRONMENT}" \
-            "ArtifactBucket=medislot-${ENVIRONMENT}-artifacts-r20261114-${ACCOUNT}" \
+            "ArtifactBucket=medislot-${ENVIRONMENT}-artifacts-${BUCKET_SUFFIX}-${ACCOUNT}" \
             "ArtifactPrefix=lambda/${GITHUB_SHA}" \
-            "DoctorPhotosBucketName=medislot-${ENVIRONMENT}-doctor-photos-r20261114-${ACCOUNT}-${AWS_REGION}"
+            "DoctorPhotosBucketName=medislot-${ENVIRONMENT}-doctor-photos-r20261126-01-${ACCOUNT}-${AWS_REGION}" \
+            "PatientNotificationEmail=${NOTIFY_PATIENT_EMAIL:-}" \
+            "DoctorNotificationEmail=${NOTIFY_DOCTOR_EMAIL:-}"
       - name: Deploy Dashboard stack
         shell: bash
         run: |
@@ -431,7 +460,7 @@ jobs:
 
           # Always build the bundle from dashboard/ (no committed tgz) and upload it BEFORE the stack,
           # so a fresh instance can never boot with an old copy. The artifacts bucket is created by the data stack.
-          BUCKET="medislot-${ENVIRONMENT}-artifacts-r20261114-${ACCOUNT}"
+          BUCKET="medislot-${ENVIRONMENT}-artifacts-${BUCKET_SUFFIX}-${ACCOUNT}"
           tar -czf "$RUNNER_TEMP/dashboard.tgz" \
             --exclude=venv --exclude=flask_session --exclude=__pycache__ --exclude=.env \
             -C dashboard .
@@ -458,6 +487,19 @@ jobs:
             --region "$AWS_REGION" \
             --query 'Stacks[0].Outputs[*].[OutputKey,OutputValue]' \
             --output table
+
+      # CloudWatch dashboard and alarms (to SNS).
+      - name: Deploy observability stack
+        shell: bash
+        env:
+          ALARM_EMAIL: ${{ secrets.ALARM_EMAIL }}
+        run: |
+          set -euo pipefail
+          python scripts/deploy_stack.py \
+            cloudformation/observability-stack.yaml \
+            "medislot-${ENVIRONMENT}-observability" \
+            "Environment=${ENVIRONMENT}" \
+            "AlarmEmail=${ALARM_EMAIL:-}"
 
       # Schema changes (new column + search indexes) are applied by the
       # db-migrate Lambda, which runs inside the VPC. It is idempotent and
@@ -526,3 +568,9 @@ jobs:
 # Re-trigger Milestone 5 deployment after Gitleaks false-positive exclusion
 
 # Trigger deployment after database recovery - 14 Nov 2026
+
+      # Reports CloudFormation drift for every MediSlot stack (all must be IN_SYNC).
+      - name: Stack drift detection
+        continue-on-error: true
+        shell: bash
+        run: python scripts/check_drift.py "medislot-${ENVIRONMENT}-"

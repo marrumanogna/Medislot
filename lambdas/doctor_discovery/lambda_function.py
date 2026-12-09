@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 
 import boto3
 
-from common import config, dbconn, response, emit, correlation
+from common import logged, config, dbconn, response, emit, correlation
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -172,7 +172,7 @@ def build_search_queries(filters, page, page_size):
         "dp.qualifications, dp.experience_years, dp.hospital_name, "
         "dp.hospital_city, dp.languages_spoken, dp.photo_key "
         f"{SEARCH_FROM} WHERE {where} "
-        "ORDER BY dp.full_name, dp.user_id LIMIT %s OFFSET %s"
+        "ORDER BY dp.user_id DESC LIMIT %s OFFSET %s"
     )
     page_params = [*params, page_size, (page - 1) * page_size]
 
@@ -666,3 +666,6 @@ def handler(event, context):
     finally:
         if conn is not None:
             conn.close()
+
+
+handler = logged(handler)

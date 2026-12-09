@@ -8,6 +8,7 @@ Routes (all behind the JWT authorizer; role is re-checked here):
     GET  /patient/refunds                      PATIENT  refund ledger
     GET  /doctor/appointments                  DOCTOR   list the doctor's appointments
     POST /doctor/slots/{slot_id}/cancel        DOCTOR   cancel a slot, full refund for everyone
+    POST /doctor/appointments/{appointment_id}/outcome  DOCTOR  {"outcome": "COMPLETED" | "NO_SHOW"} after the visit starts
 
 Design (see docs/concurrency-design-note.md):
   * The seat counter lives on a DynamoDB slot record guarded by a `version`
@@ -29,7 +30,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 
-from common import body as read_body, config, correlation, dbconn, response
+from common import logged, body as read_body, config, correlation, dbconn, response
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -188,6 +189,26 @@ class Metrics:
             **dims,
             name: value,
         }))
+
+
+NOTIFY_KEYS = ("doctor_name", "patient_name", "consultation_type", "hospital_name", "hospital_address")
+
+
+def notify_extra(row, patient_name=None):
+    """Display-only fields for the notification e-mails (names and clinic location)."""
+    out = {k: str(row.get(k)) for k in NOTIFY_KEYS if row.get(k)}
+    if patient_name:
+        out["patient_name"] = str(patient_name)
+    return out
+
+
+def lookup_patient_name(repo, patient_id):
+    """Best effort: a notification detail must never break a booking that is already committed."""
+    try:
+        return repo.patient_name(patient_id)
+    except Exception:
+        return None
+
 
 
 # --------------------------------------------------------------------------- #
@@ -377,6 +398,7 @@ APPT_SELECT = (
     "SELECT a.appointment_id, a.slot_id, a.doctor_id, a.patient_id, a.consultation_type_id, "
     "a.slot_start, a.slot_end, a.fee, a.status, a.reschedule_count, a.booked_at, a.cancelled_at, a.cancel_reason, "
     "c.name AS consultation_type, dp.full_name AS doctor_name, pt.full_name AS patient_name, "
+    "dp.hospital_name, dp.hospital_address, "
     "r.amount AS refund_amount, r.refund_percent, r.tier AS refund_tier "
     "FROM appointments a "
     "JOIN consultation_catalogue c ON c.consultation_type_id = a.consultation_type_id "
@@ -402,10 +424,15 @@ class Repo:
         row = self.cur.fetchone()
         return int(row["patient_id"]) if row else None
 
+    def patient_name(self, patient_id):
+        self.cur.execute("SELECT full_name FROM patients WHERE patient_id = %s", (patient_id,))
+        row = self.cur.fetchone()
+        return row["full_name"] if row else None
+
     def get_slot(self, slot_id):
         self.cur.execute(
             "SELECT s.slot_id, s.doctor_id, s.consultation_type_id, s.slot_start, s.slot_end, "
-            "s.status, c.name AS consultation_type, COALESCE(f.capacity, c.capacity) AS capacity, f.fee, dp.full_name AS doctor_name "
+            "s.status, c.name AS consultation_type, COALESCE(f.capacity, c.capacity) AS capacity, f.fee, dp.full_name AS doctor_name, dp.hospital_name, dp.hospital_address "
             "FROM appointment_slots s "
             "JOIN consultation_catalogue c ON c.consultation_type_id = s.consultation_type_id "
             "LEFT JOIN doctor_consultation_fees f ON f.doctor_id = s.doctor_id "
@@ -490,6 +517,21 @@ class Repo:
             (appt["appointment_id"], appt["patient_id"], appt["fee"], amount, percent, tier, reason),
         )
 
+    def set_outcome(self, appt, outcome):
+        """CONFIRMED -> COMPLETED / NO_SHOW (guarded, so a second call changes nothing)."""
+        self.cur.execute(
+            "UPDATE appointments SET status = %s, active_slot_id = NULL "
+            "WHERE appointment_id = %s AND status = 'CONFIRMED'", (outcome, appt["appointment_id"]),
+        )
+        if self.cur.rowcount != 1:
+            raise ApiError(409, "ALREADY_CLOSED", "This appointment is no longer open.")
+        if outcome == "NO_SHOW":
+            self.cur.execute(
+                "INSERT IGNORE INTO refund_ledger (appointment_id, patient_id, fee, amount, refund_percent, tier, reason) "
+                "VALUES (%s, %s, %s, 0, 0, 'NO_SHOW', 'Patient did not attend')",
+                (appt["appointment_id"], appt["patient_id"], appt["fee"]),
+            )
+
     def get_doctor_slot(self, slot_id, doctor_id):
         self.cur.execute(
             "SELECT slot_id, doctor_id, slot_start, status FROM appointment_slots "
@@ -542,6 +584,10 @@ def appointment_view(a, role="PATIENT"):
         "status": a["status"],
         "reschedules_used": int(a.get("reschedule_count") or 0),
         "cancel_reason": a.get("cancel_reason"),
+        "hospital_name": a.get("hospital_name"),
+        "hospital_address": a.get("hospital_address"),
+        "booked_at": to_ist(a["booked_at"]) if isinstance(a.get("booked_at"), datetime) else None,
+        "cancelled_at": to_ist(a["cancelled_at"]) if isinstance(a.get("cancelled_at"), datetime) else None,
         "refund": None,
     }
     if role == "DOCTOR":
@@ -704,6 +750,7 @@ class Engine:
                 "consultation_type_id": int(slot["consultation_type_id"]),
                 "slot_start": slot["slot_start"].isoformat() + "Z", "fee": money(slot["fee"]),
                 "seats_free": int(seat["capacity"]) - int(seat["booked_count"]),
+                **notify_extra(slot, lookup_patient_name(repo, patient_id)),
             })
         return (201 if created else 200), {**result, "idempotent_replay": not created}
 
@@ -715,6 +762,7 @@ class Engine:
             "doctor_id": int(appt["doctor_id"]), "patient_id": int(appt["patient_id"]),
             "status": status, "tier": tier, "refund_percent": percent,
             "refund_amount": money(amount), "reason": reason,
+            **notify_extra(appt),
         })
         if item:
             self.events.publish("SlotSeatFreed", {
@@ -777,9 +825,26 @@ class Engine:
                 "doctor_id": int(doctor_id), "patient_id": int(appt["patient_id"]),
                 "status": "CANCELLED_BY_DOCTOR", "tier": "DOCTOR_CANCELLED",
                 "refund_percent": 100, "refund_amount": money(amount), "reason": text,
+                **notify_extra(appt),
             })
             self.events.publish("SlotSeatFreed", {"slot_id": int(slot_id), "doctor_id": int(doctor_id), "seats_free": 0, "capacity": 0, "closed": True})
         return 200, {"slot_id": int(slot_id), "cancelled_appointments": len(affected), "refund_percent": 100}
+
+    def mark_outcome(self, repo, doctor_id, appointment_id, outcome):
+        """Doctor records whether the patient was seen (COMPLETED) or did not come (NO_SHOW)."""
+        appt = repo.get_appointment(appointment_id, doctor_id=doctor_id, for_update=True)
+        if not appt:
+            raise ApiError(404, "APPOINTMENT_NOT_FOUND", "Appointment not found.")
+        if appt["status"] == outcome:
+            return 200, {"appointment": appointment_view(appt, "DOCTOR"), "already_marked": True}
+        if appt["status"] != "CONFIRMED":
+            raise ApiError(409, "ALREADY_CLOSED", "Only confirmed appointments can be marked.")
+        if appt["slot_start"] > self.clock():
+            raise ApiError(409, "TOO_EARLY", "You can mark the visit once the appointment time has started.")
+        repo.set_outcome(appt, outcome)
+        repo.commit()
+        return 200, {"appointment": appointment_view(repo.get_appointment(appointment_id, doctor_id=doctor_id), "DOCTOR"),
+                     "already_marked": False}
 
 
 def _slot_dict(slot):
@@ -839,6 +904,7 @@ class RescheduleTasks:
             return {"ok": True, "appointment_id": int(appt["appointment_id"]), "patient_id": pid,
                     "doctor_id": int(appt["doctor_id"]),
                     "original": _slot_dict(original), "target": _slot_dict(target),
+                    "notify": notify_extra(target, appt.get("patient_name")),
                     "from_start": appt["slot_start"].isoformat()}
         except ApiError as exc:
             repo.rollback()
@@ -895,6 +961,7 @@ class RescheduleTasks:
             "doctor_id": c["target"]["doctor_id"], "old_slot_id": c["original"]["slot_id"],
             "new_slot_id": c["target"]["slot_id"], "old_start": c["original"]["slot_start"] + "Z",
             "slot_start": c["target"]["slot_start"] + "Z",
+            **(c.get("notify") or {}),
         })
         item = self.e.slots.get(c["original"]["slot_id"])
         if item:
@@ -1016,6 +1083,13 @@ def route(event, repo, engine):
         need("PATIENT")
         return engine.cancel_by_patient(repo, user_id, _int(path.get("appointment_id"), "appointment_id"), payload.get("reason"))
 
+    if (method, resource) == ("POST", "/doctor/appointments/{appointment_id}/outcome"):
+        need("DOCTOR")
+        outcome = str(payload.get("outcome", "")).upper()
+        if outcome not in ("COMPLETED", "NO_SHOW"):
+            raise ApiError(400, "BAD_OUTCOME", "outcome must be COMPLETED or NO_SHOW.")
+        return engine.mark_outcome(repo, user_id, _int(path.get("appointment_id"), "appointment_id"), outcome)
+
     if (method, resource) == ("PATCH", "/appointments/{appointment_id}"):
         need("PATIENT")
         aid = _int(path.get("appointment_id"), "appointment_id")
@@ -1112,3 +1186,6 @@ def handler(event, context):
                 conn.close()
             except Exception:
                 pass
+
+
+handler = logged(handler)

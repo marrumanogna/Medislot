@@ -11,23 +11,27 @@
     schedule: "doctor/schedule",
   };
 
- /* ---------- shared ---------- */
   let profilePromise = null;
-
   const hms = (t) => hhmm(t) + ":00";
+
+  let docTz = "UTC";
+  let apptBySlot = {};
+  const nowIn = (tz) => new Date().toLocaleString("sv-SE", { timeZone: tz }).replace(" ", "T").slice(0, 16);
+
+  async function loadApptMap() {
+    const r = await api("GET", "doctor/appointments");
+    apptBySlot = {};
+    if (r.ok) (r.data.items || []).filter((a) => a.status === "CONFIRMED" && a.slot_id != null).forEach((a) => { apptBySlot[a.slot_id] = a; });
+  }
 
   function loadProfile(force) {
     if (force || !profilePromise) {
       profilePromise = api("GET", EP.profile).then((r) => {
         if (!r.ok) return null;
-
-        $("#who-name").textContent =
-          "Dr. " + String(r.data.full_name || "").replace(/^Dr\.?\s+/i, "");
-
+        docTz = r.data.timezone || "UTC";
+        $("#who-name").textContent = "Dr. " + String(r.data.full_name || "").replace(/^Dr\.?\s+/i, "");
         $("#who-avatar").textContent = initials(r.data.full_name);
-
         showProfilePhoto($("#who-avatar"));
-
         return r.data;
       }).catch((error) => {
         console.error("Profile loading failed:", error);
@@ -35,60 +39,63 @@
         return null;
       });
     }
-
     return profilePromise;
   }
 
   async function showProfilePhoto(element) {
-  if (!element) return;
+    if (!element) return;
 
-  try {
-    const res = await fetch("/doctor-photo", {
-      method: "GET",
-      credentials: "same-origin"
-    });
+    try {
+      const res = await fetch("/doctor-photo", {
+        method: "GET",
+        credentials: "same-origin"
+      });
 
-    if (!res.ok) return;
+      if (!res.ok) return;
 
-    const data = await res.json();
-    if (!data.photo_url) return;
+      const data = await res.json();
+      if (!data.photo_url) return;
 
-    // Make the avatar container circular
-    element.style.width = "96px";
-    element.style.height = "96px";
-    element.style.minWidth = "96px";
-    element.style.minHeight = "96px";
-    element.style.borderRadius = "50%";
-    element.style.overflow = "hidden";
-    element.style.padding = "0";
-    element.style.display = "block";
-    element.style.flexShrink = "0";
+      // Makes photo circular
+      element.style.width = "96px";
+      element.style.height = "96px";
+      element.style.minWidth = "96px";
+      element.style.minHeight = "96px";
+      element.style.borderRadius = "50%";
+      element.style.overflow = "hidden";
+      element.style.padding = "0";
+      element.style.display = "block";
+      element.style.flexShrink = "0";
 
-    // Create the profile image
-    const img = document.createElement("img");
-    img.src = data.photo_url;
-    img.alt = "Doctor profile photo";
+      // Create the profile image
+      const img = document.createElement("img");
+      img.src = data.photo_url;
+      img.alt = "Doctor profile photo";
 
-    img.style.width = "100%";
-    img.style.height = "100%";
-    img.style.display = "block";
-    img.style.objectFit = "cover";
-    img.style.objectPosition = "center";
-    img.style.borderRadius = "50%";
+      img.style.width = "100%";
+      img.style.height = "100%";
+      img.style.display = "block";
+      img.style.objectFit = "cover";
+      img.style.objectPosition = "center";
+      img.style.borderRadius = "50%";
 
-    element.replaceChildren(img);
+      element.replaceChildren(img);
 
-  } catch (error) {
-    console.error("Could not load doctor photo:", error);
+    } catch (error) {
+      console.error("Could not load doctor photo:", error);
+    }
   }
-}
 
+  //----------------------------------------------------------------
+  //schedule
+  //----------------------------------------------------------------
   const statusBadge = (s) => ({
     AVAILABLE: '<span class="badge badge-green">Open</span>',
     BOOKED: '<span class="badge badge-blue">Booked</span>',
     BLOCKED: '<span class="badge badge-grey">Blocked</span>'
   }[s] || `<span class="badge">${esc(s)}</span>`);
 
+  //no appointments available
   const emptyState = (icon, title, text, action = "") =>
     `<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${icon}</svg><h3>${esc(title)}</h3><p>${esc(text)}</p>${action}</div>`;
 
@@ -103,17 +110,40 @@
 
   function slotRows(slots, reorder) {
     const drafts = slots.filter((s) => s.status === "DRAFT");
+    const apptOf = (s) => apptBySlot[s.slot_id];
+    // The schedule API returns slot times in IST, so compare against IST now.
+    const hasStarted = (s) => String(s.slot_start).slice(0, 16) <= nowIn("Asia/Kolkata");
+    const isDone = (s) => ["COMPLETED", "NO_SHOW"].includes(s.appointment_status);
+
+    const badge = (s) => {
+      if (s.status === "BOOKED") {
+        if (!hasStarted(s)) return '<span class="badge badge-blue">Upcoming</span>';
+        if (s.appointment_status === "COMPLETED") return '<span class="badge badge-green">Attended</span>';
+        if (s.appointment_status === "NO_SHOW") return '<span class="badge badge-amber">No-show</span>';
+        return ""; // started but not marked yet: show only the buttons
+      }
+      return statusBadge(s.status);
+    };
     const moveBtns = (s) => {
       if (reorder && ["AVAILABLE", "BOOKED"].includes(s.status)) {
-        return `<span style="margin-left:8px"><button class="btn btn-ghost btn-sm" type="button" data-cancel-slot="${esc(s.slot_id)}">Cancel slot</button></span>`;
+        if (hasStarted(s)) return ""; // no cancelling slots that have already started
+        return `<button class="btn btn-ghost btn-sm" type="button" data-cancel-slot="${esc(s.slot_id)}">Cancel slot</button>`;
       }
       if (!reorder || s.status !== "DRAFT") return "";
       const i = drafts.findIndex((d) => d.slot_id === s.slot_id);
-      return `<span style="display:inline-flex;gap:4px;margin-left:8px">
+      return `<span style="display:inline-flex;gap:4px">
         <button class="btn btn-ghost btn-sm" type="button" data-move="up" data-id="${esc(s.slot_id)}" aria-label="Move up" ${i === 0 ? "disabled" : ""}>↑</button>
         <button class="btn btn-ghost btn-sm" type="button" data-move="down" data-id="${esc(s.slot_id)}" aria-label="Move down" ${i === drafts.length - 1 ? "disabled" : ""}>↓</button></span>`;
     };
-    return slots.map((s) => `
+    const outcomeBtns = (s) => {
+      const apptId = s.appointment_id || apptOf(s)?.appointment_id;
+      if (s.status !== "BOOKED" || !apptId || isDone(s) || !hasStarted(s)) return "";
+      return `<button class="btn btn-primary btn-sm" type="button" data-outcome="COMPLETED" data-appt="${esc(apptId)}">Attended</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-outcome="NO_SHOW" data-appt="${esc(apptId)}">No-show</button>`;
+    };
+    return slots.map((s) => {
+      const pname = s.patient_name || apptOf(s)?.patient_name;
+      return `
       <div class="tl-row ${s.status === "BOOKED" ? "booked" : s.status === "BLOCKED" ? "blocked" : ""}">
         <div class="tl-time">
           ${time12(s.slot_start.slice(11, 16))}
@@ -121,14 +151,16 @@
         </div>
         <div class="tl-body">
           <strong>${esc(s.consultation_type)}</strong>
-          <span>Slot #${esc(s.slot_id)}</span>
+          <span>${pname ? "Patient: " + esc(pname) : "Slot #" + esc(s.slot_id)}</span>
         </div>
-        <div style="display:flex;align-items:center">${statusBadge(s.status)}${moveBtns(s)}</div>
-      </div>
-    `).join("");
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end">${badge(s)}${moveBtns(s)}${outcomeBtns(s)}</div>
+      </div>`;
+    }).join("");
   }
 
-  /* ---------- Overview ---------- */
+  //---------------------------------------------------------------
+  //overview
+  //---------------------------------------------------------------
   const pages = {};
   pages.overview = async () => {
     const prof = await loadProfile();
@@ -136,6 +168,7 @@
     $("#greeting").textContent = prof ? `Good ${new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"}, Dr. ${String(prof.full_name).replace(/^Dr\.?\s+/i, "").split(" ").slice(-1)[0]}` : "Welcome back";
     const today = isoDateIn(tz);
     // Sequential on purpose: keeps token refresh simple and the API calm.
+    await loadApptMap();
     const types = await api("GET", EP.types);
     const pats = await api("GET", EP.patterns);
     const bos = await api("GET", EP.blackouts);
@@ -143,6 +176,7 @@
 
     const typeItems = types.ok ? types.data.items || [] : [];
     const patItems = pats.ok ? (pats.data.items || []).filter((p) => p.is_active) : [];
+    //number of active consultation types.
     $("#st-types").textContent = types.ok ? typeItems.filter((t) => t.is_active).length : "–";
     $("#st-patterns").textContent = pats.ok ? patItems.length : "–";
 
@@ -308,6 +342,7 @@
     const tz = prof?.timezone || "UTC";
     $("#tz-note").textContent = `Times are in ${tz}. Change this on your profile.`;
     let items = [], editing = null;
+    const regenerate = () => api("POST", "doctor/slots", { action: "regenerate", days_ahead: 30 });
     $("#pat-days").innerHTML = DAYS.map((d, i) => `<label><input type="checkbox" value="${i}"><span>${d.slice(0, 3)}</span></label>`).join("");
 
     async function load() {
@@ -351,21 +386,34 @@
           }
         }
         if (failed) { err.textContent = errorMessage(failed); err.classList.remove("hidden"); load(); return; }
-        dlg.close(); toast(editing ? "Hours updated." : "Availability added."); load();
+        await regenerate();
+        dlg.close(); toast(editing ? "Hours updated. Draft slots rebuilt." : "Availability added. Draft slots created."); load();
       });
     });
 
+    $("#save-avail").onclick = (e) => withBusy(e.currentTarget, async () => {
+      if (!items.some((p) => p.is_active)) { toast("Add at least one active weekly hour first.", "error"); return; }
+      // "regenerate" rebuilds unbooked drafts from the current hours and keeps published/booked slots.
+      const r = await regenerate();
+      if (!r.ok) { toast(errorMessage(r, "Could not save availability."), "error"); return; }
+      const n = r.data.slots_created || 0;
+      if (n) toast(`Availability saved. ${n} draft slot${n === 1 ? "" : "s"} created. Review and publish them on the Schedule page.`);
+      else if (r.data.doctors_without_selected_types) toast("Tick at least one consultation type first (Consultation types page).", "error");
+      else toast("Availability saved. No new slots were needed.");
+    });
     body.addEventListener("click", async (e) => {
       const b = e.target.closest("button[data-act]"); if (!b) return;
       const p = items.find((x) => String(x.pattern_id) === b.dataset.id); if (!p) return;
       if (b.dataset.act === "edit") return open(p);
       if (b.dataset.act === "toggle") {
         const res = await api("PATCH", `${EP.patterns}/${p.pattern_id}`, { start_time: hms(p.start_time), end_time: hms(p.end_time), is_active: !p.is_active });
-        res.ok ? (toast(p.is_active ? "Hours paused." : "Hours resumed."), load()) : toast(errorMessage(res), "error");
+        if (res.ok) { await regenerate(); toast(p.is_active ? "Hours paused." : "Hours resumed."); load(); }
+        else toast(errorMessage(res), "error");
       }
       if (b.dataset.act === "delete" && await confirmDialog("Remove these hours?", `${DAYS[p.day_of_week]}, ${time12(p.start_time)} – ${time12(p.end_time)} will stop repeating weekly.`, "Remove")) {
         const res = await api("DELETE", `${EP.patterns}/${p.pattern_id}`);
-        res.ok ? (toast("Hours removed."), load()) : toast(errorMessage(res), "error");
+        if (res.ok) { await regenerate(); toast("Hours removed."); load(); }
+        else toast(errorMessage(res), "error");
       }
     });
     load();
@@ -378,11 +426,82 @@
     const today = isoDateIn(prof?.timezone || "UTC");
     $("#bo-date").min = today;
     let items = [];
+    let pending = null; // date typed in the form but not saved yet
+    let conflictSlots = []; // every booked slot listed in the conflict box
+
+    async function loadConflicts() {
+      const box = $("#bo-conflict");
+      await loadApptMap();
+      const dates = new Set(items.filter((x) => x.blackout_date >= today).map((x) => x.blackout_date));
+      if (pending && pending >= today) dates.add(pending);
+      const groups = [];
+      for (const d of [...dates].sort()) {
+        const r = await api("GET", EP.schedule, undefined, { date: d });
+        if (!r.ok) continue;
+        const booked = (r.data.slots || []).filter((s) => s.status === "BOOKED");
+        if (booked.length) groups.push({ d, booked, saved: items.some((x) => x.blackout_date === d) });
+      }
+      conflictSlots = groups.flatMap((g) => g.booked.map((s) => s.slot_id));
+      if (!groups.length) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+      box.classList.remove("hidden");
+      const waiting = groups.some((g) => !g.saved);
+      box.innerHTML = `<strong>Appointments on ${waiting ? "this date" : "your blackout days"}</strong>
+        <p class="muted" style="margin:4px 0 8px">${waiting ? "Cancel these slots to refund the patients in full, then press Add date again." : "Cancel these slots to refund the patients in full."}</p>
+        <button class="btn btn-danger btn-sm" type="button" data-cancel-all>Cancel all ${conflictSlots.length} slot${conflictSlots.length === 1 ? "" : "s"}</button>`
+        + groups.map((g) => `<div style="padding:10px 0 4px;font-weight:700">${esc(prettyDate(g.d, { weekday: "short", year: "numeric", month: "short", day: "numeric" }))}</div><div class="timeline">${slotRows(g.booked, true)}</div>`).join("");
+    }
+
+    $("#bo-date").addEventListener("change", (e) => {
+      pending = e.target.value || null;
+      err.classList.add("hidden");
+      loadConflicts();
+    });
+
+    $("#bo-conflict").addEventListener("click", async (e) => {
+      const all = e.target.closest("button[data-cancel-all]");
+      if (all) {
+        const ids = [...conflictSlots];
+        if (!ids.length || !window.confirm(`Cancel all ${ids.length} slot${ids.length === 1 ? "" : "s"}? Every patient booked in them is refunded in full.`)) return;
+        await withBusy(all, async () => {
+          let slots = 0, patients = 0, failed = 0, lastError = "";
+          for (const id of ids) {
+            const r = await api("POST", `doctor/slots/${encodeURIComponent(id)}/cancel`, {});
+            if (r.ok) { slots += 1; patients += Number(r.data.cancelled_appointments) || 0; }
+            else { failed += 1; lastError = errorMessage(r, "Could not cancel the slot."); }
+          }
+          if (slots) toast(`${slots} slot${slots === 1 ? "" : "s"} cancelled. ${patients} patient(s) refunded in full.`);
+          if (failed) toast(`${failed} slot${failed === 1 ? "" : "s"} could not be cancelled. ${lastError}`, "error");
+          await loadConflicts();
+        });
+        return;
+      }
+      const cs = e.target.closest("button[data-cancel-slot]");
+      if (cs) {
+        if (!window.confirm("Cancel this slot? Every patient booked in it is refunded in full.")) return;
+        await withBusy(cs, async () => {
+          const r = await api("POST", `doctor/slots/${encodeURIComponent(cs.dataset.cancelSlot)}/cancel`, {});
+          if (r.ok) toast(`Slot cancelled. ${r.data.cancelled_appointments} patient(s) refunded in full.`);
+          else toast(errorMessage(r, "Could not cancel the slot."), "error");
+          await loadConflicts();
+        });
+        return;
+      }
+      const ob = e.target.closest("button[data-outcome]");
+      if (ob) {
+        await withBusy(ob, async () => {
+          const r = await api("POST", `doctor/appointments/${encodeURIComponent(ob.dataset.appt)}/outcome`, { outcome: ob.dataset.outcome });
+          if (r.ok) toast(ob.dataset.outcome === "COMPLETED" ? "Marked as attended." : "Marked as no-show.");
+          else toast(errorMessage(r, "Could not update the appointment."), "error");
+          await loadConflicts();
+        });
+      }
+    });
 
     async function load() {
       const r = await api("GET", EP.blackouts);
       if (!r.ok) { body.innerHTML = failBox(r, true); return; }
       items = r.data.blackout_dates || [];
+      loadConflicts();
       if (!items.length) { body.innerHTML = emptyState(ICON_CAL, "No blackout dates", "Add a date above when you're away. Patients won't see slots on that day."); return; }
       body.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Reason</th><th></th><th class="actions"><span class="sr-only">Actions</span></th></tr></thead><tbody>${items.map((b) => `
         <tr><td><strong>${esc(prettyDate(b.blackout_date, { weekday: "short", year: "numeric", month: "short", day: "numeric" }))}</strong></td>
@@ -395,10 +514,15 @@
       e.preventDefault(); err.classList.add("hidden");
       const date = $("#bo-date").value;
       if (!date) { err.textContent = "Choose a date."; err.classList.remove("hidden"); return; }
+      pending = date;
       await withBusy($("button[type=submit]", form), async () => {
         const res = await api("POST", EP.blackouts, { blackout_date: date, reason: $("#bo-reason").value.trim() || null });
-        if (res.ok) { toast("Blackout date added."); form.reset(); load(); }
-        else { err.textContent = res.status === 409 || res.status === 500 ? "That date may already be blocked. Check the list below." : errorMessage(res); err.classList.remove("hidden"); }
+        if (res.ok) { toast("Blackout date added."); pending = null; form.reset(); load(); }
+        else {
+          err.textContent = errorMessage(res, "Could not add this blackout date.");
+          err.classList.remove("hidden");
+          loadConflicts();
+        }
       });
     });
     body.addEventListener("click", async (e) => {
@@ -410,7 +534,6 @@
     });
     load();
   };
-
   /* ---------- Schedule (day view) ---------- */
   pages.schedule = async () => {
     const prof = await loadProfile();
@@ -435,6 +558,7 @@
       $("#day-sub").textContent = prettyDate(day, { weekday: undefined }) + ` · ${tz}`;
       strip();
       $("#day-body").innerHTML = '<div class="skel-block"><div class="skeleton"></div><div class="skeleton" style="width:70%"></div><div class="skeleton" style="width:50%"></div></div>';
+      await loadApptMap();
       const r = await api("GET", EP.schedule, undefined, { date: day });
       if (mine !== token) return;
       if (!r.ok) { $("#day-body").innerHTML = failBox(r, false); return; }
@@ -448,7 +572,7 @@
       pubDay.textContent = `Publish ${drafts} draft slot${drafts === 1 ? "" : "s"}`;
       $("#day-body").innerHTML = (drafts ? '<p style="margin:0 0 12px">These slots are drafts. Publish them so patients can book.</p>' : "")
         + (slots.length ? `<div class="timeline">${slotRows(slots, true)}</div>`
-          : emptyState(ICON_CAL, "No slots on this day", "Click Generate slots to create slots from your weekly hours. Days off and blackout dates have none."));
+          : emptyState(ICON_CAL, "No slots on this day", "Save your weekly hours on the Availability page to create draft slots. Days off and blackout dates have none."));
     }
     const go = (d) => { day = d; history.replaceState(null, "", "?date=" + d); load(); };
     $("#prev-day").onclick = () => go(addDays(day, -1));
@@ -457,6 +581,16 @@
     $("#day-pick").onchange = (e) => e.target.value && go(e.target.value);
     $("#weekstrip").onclick = (e) => { const b = e.target.closest("button[data-d]"); if (b) go(b.dataset.d); };
     $("#day-body").onclick = async (e) => {
+      const ob = e.target.closest("button[data-outcome]");
+      if (ob) {
+        await withBusy(ob, async () => {
+          const r = await api("POST", `doctor/appointments/${encodeURIComponent(ob.dataset.appt)}/outcome`, { outcome: ob.dataset.outcome });
+          if (r.ok) toast(ob.dataset.outcome === "COMPLETED" ? "Marked as attended." : "Marked as no-show.");
+          else toast(errorMessage(r, "Could not update the appointment."), "error");
+          load();
+        });
+        return;
+      }
       const cs = e.target.closest("button[data-cancel-slot]");
       if (cs) {
         if (!window.confirm("Cancel this slot? Every patient booked in it is refunded in full.")) return;
@@ -480,25 +614,25 @@
       if (!r.ok) toast(errorMessage(r, "Could not reorder slots."), "error");
       load();
     };
-    $("#gen-slots").onclick = (e) => withBusy(e.currentTarget, async () => {
-      const r = await api("POST", "doctor/slots/generate", { days_ahead: 14 });
-      if (!r.ok) { toast(errorMessage(r, "Could not generate slots."), "error"); return; }
-      const n = r.data.slots_created || 0;
-      if (n) toast(`Created ${n} draft slot${n === 1 ? "" : "s"}. Review and publish them.`);
-      else if (r.data.doctors_without_selected_types) toast("Tick at least one consultation type first (Consultation types page).", "error");
-      else toast("No new slots. Add weekly hours on the Availability page, or slots already exist.");
-      load();
-    });
     $("#pub-day").onclick = (e) => withBusy(e.currentTarget, async () => {
+      if (!daySlots.some((s) => s.status === "DRAFT")) { toast("No draft slots on this day.", "error"); return; }
       const r = await api("POST", "doctor/slots", { action: "publish", date: day });
-      if (r.ok) toast(`Published ${r.data.slots_published || 0} slot(s).`); else toast(errorMessage(r, "Could not publish."), "error");
+      if (r.ok) toast(`Published ${r.data.slots_published || 0} draft slot(s).`); else toast(errorMessage(r, "Could not publish."), "error");
       load();
     });
     $("#pub-all").onclick = (e) => withBusy(e.currentTarget, async () => {
       const dates = Array.from({ length: 15 }, (_, i) => addDays(today, i));
-      const rs = await Promise.all(dates.map((d) => api("POST", "doctor/slots", { action: "publish", date: d })));
+      // Look at each day first and keep only the days that have draft slots.
+      const days = await Promise.all(dates.map(async (d) => {
+        const r = await api("GET", EP.schedule, undefined, { date: d });
+        return r.ok && (r.data.slots || []).some((s) => s.status === "DRAFT") ? d : null;
+      }));
+      const withDrafts = days.filter(Boolean);
+      if (!withDrafts.length) { toast("No draft slots to publish.", "error"); return; }
+      const rs = await Promise.all(withDrafts.map((d) => api("POST", "doctor/slots", { action: "publish", date: d })));
       const n = rs.reduce((a, r) => a + (r.ok ? (r.data.slots_published || 0) : 0), 0);
-      toast(n ? `Published ${n} slot${n === 1 ? "" : "s"}.` : "No draft slots to publish.");
+      const failed = rs.filter((r) => !r.ok).length;
+      toast(`Published ${n} draft slot${n === 1 ? "" : "s"} on ${withDrafts.length - failed} day${withDrafts.length - failed === 1 ? "" : "s"}.${failed ? ` ${failed} day(s) failed.` : ""}`, failed ? "error" : undefined);
       load();
     });
     load();
@@ -511,19 +645,43 @@
     const start = isoDateIn(tz);
     const groups = [];
     let firstError = null;
+    await loadApptMap();
     for (let i = 0; i < 7; i++) {
       const d = addDays(start, i);
       const r = await api("GET", EP.schedule, undefined, { date: d });
       if (!r.ok) { firstError = firstError || r; continue; }
       const booked = (r.data.slots || []).filter((s) => s.status === "BOOKED");
-      if (booked.length) groups.push({ d, booked });
+      if (booked.length) groups.push({ d, booked: booked.slice().reverse() });
     }
+    groups.reverse(); // latest day first, oldest last
     if (!groups.length) {
       $("#appt-body").innerHTML = firstError ? failBox(firstError, true)
         : emptyState(ICON_CAL, "No booked appointments yet", "When patients book your open slots, they'll show up here by day.");
       return;
     }
-    $("#appt-body").innerHTML = groups.map((g) => `<div style="padding:12px 24px 4px;font-weight:700;background:var(--mist);border-top:1px solid var(--line)">${esc(prettyDate(g.d, { year: undefined }))}</div><div class="timeline">${slotRows(g.booked)}</div>`).join("");
+    $("#appt-body").innerHTML = groups.map((g) => `<div style="padding:12px 24px 4px;font-weight:700;background:var(--mist);border-top:1px solid var(--line)">${esc(prettyDate(g.d, { year: undefined }))}</div><div class="timeline">${slotRows(g.booked, true)}</div>`).join("");
+    $("#appt-body").onclick = async (e) => {
+      const cs = e.target.closest("button[data-cancel-slot]");
+      if (cs) {
+        if (!window.confirm("Cancel this slot? Every patient booked in it is refunded in full.")) return;
+        await withBusy(cs, async () => {
+          const r = await api("POST", `doctor/slots/${encodeURIComponent(cs.dataset.cancelSlot)}/cancel`, {});
+          if (r.ok) toast(`Slot cancelled. ${r.data.cancelled_appointments} patient(s) refunded in full.`);
+          else toast(errorMessage(r, "Could not cancel the slot."), "error");
+          pages.appointments();
+        });
+        return;
+      }
+      const ob = e.target.closest("button[data-outcome]");
+      if (ob) {
+        await withBusy(ob, async () => {
+          const r = await api("POST", `doctor/appointments/${encodeURIComponent(ob.dataset.appt)}/outcome`, { outcome: ob.dataset.outcome });
+          if (r.ok) toast(ob.dataset.outcome === "COMPLETED" ? "Marked as attended." : "Marked as no-show.");
+          else toast(errorMessage(r, "Could not update the appointment."), "error");
+          pages.appointments();
+        });
+      }
+    };
   };
 
   /* ---------- Settings ---------- */
@@ -534,5 +692,47 @@
   };
 
   loadProfile(); // fills the sidebar name; shared by every page
+
+  const paged = (el, rows, row, size = 20) => {
+    let n = size;
+    const draw = () => {
+      el.innerHTML = `<div class="timeline">${rows.slice(0, n).map(row).join("")}</div>` +
+        (rows.length > n ? `<div style="padding:12px 24px"><button class="btn btn-ghost btn-sm" type="button" data-more>Show more (${rows.length - n} left)</button></div>` : "");
+      const b = el.querySelector("[data-more]");
+      if (b) b.addEventListener("click", () => { n += size; draw(); });
+    };
+    draw();
+  };
+  const badgeOf = (s) => { s = String(s || ""); const c = s === "COMPLETED" ? "badge-green" : s === "NO_SHOW" ? "badge-amber" : s === "CONFIRMED" ? "badge-blue" : "badge-grey"; return `<span class="badge ${c}">${esc(s.replace(/_/g, " ").toLowerCase().replace(/^./, (x) => x.toUpperCase()))}</span>`; };
+  const when = (iso) => { if (!iso) return "Time to be confirmed"; const d = String(iso); return `${prettyDate(d.slice(0, 10))} · ${time12(d.slice(11, 16))}`; };
+  const day = (iso) => (iso ? prettyDate(String(iso).slice(0, 10)) : "—");
+  const row = (title, sub, right) => `<div class="tl-row" style="grid-template-columns:1fr auto"><div class="tl-body"><strong>${esc(title)}</strong><span>${sub}</span></div><span style="display:flex;gap:10px;align-items:center;text-align:right">${right}</span></div>`;
+
+  pages.history = async () => {
+    const el = $("#hist-body");
+    const r = await api("GET", "doctor/appointments");
+    if (!r.ok) { el.innerHTML = failBox(r, true); return; }
+    const rows = (r.data.items || []).filter((a) => a.status !== "CONFIRMED")
+      .sort((a, b) => String(b.slot_start).localeCompare(String(a.slot_start)) || (b.appointment_id - a.appointment_id));
+    if (!rows.length) { el.innerHTML = emptyState(ICON_CAL, "No history yet", "Completed, no-show and cancelled appointments will appear here."); return; }
+    paged(el, rows, (a) => row(a.patient_name || "Patient",
+      `${esc(when(a.slot_start))}${a.consultation_type ? " · " + esc(a.consultation_type) : ""}${a.cancel_reason ? " · " + esc(a.cancel_reason) : ""}`,
+      `<strong>${esc(money(a.fee))}</strong>${badgeOf(a.status)}`));
+  };
+
+  pages.refunds = async () => {
+    const el = $("#ref-body");
+    const r = await api("GET", "doctor/appointments");
+    if (!r.ok) { el.innerHTML = failBox(r, true); return; }
+    const rows = (r.data.items || []).filter((a) => a.refund)
+      .sort((a, b) => String(b.slot_start).localeCompare(String(a.slot_start)) || (b.appointment_id - a.appointment_id));
+    if (!rows.length) { el.innerHTML = emptyState(ICON_CAL, "No refunds yet", "Refunds on your appointments will appear here."); return; }
+    const total = rows.reduce((t, a) => t + Number(a.refund.amount || 0), 0);
+    paged(el, rows, (a) => row(a.patient_name || "Patient",
+      `${esc(when(a.slot_start))}${a.consultation_type ? " · " + esc(a.consultation_type) : ""} · ${esc(String(a.refund.tier).replace(/_/g, " ").toLowerCase())} (${esc(a.refund.percent)}%)${a.cancel_reason ? `<br><small class="muted">${esc(a.cancel_reason)}</small>` : ""}`,
+      `<strong>${esc(money(a.refund.amount))}</strong><small class="muted">of ${esc(money(a.fee))}</small>`));
+    el.insertAdjacentHTML("beforeend", `<p class="muted" style="margin:10px 24px">Total refunded: ${esc(money(total))}</p>`);
+  };
+
   (pages[page] || (() => {}))();
 })();

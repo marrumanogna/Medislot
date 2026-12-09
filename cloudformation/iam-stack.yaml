@@ -1,9 +1,8 @@
 AWSTemplateFormatVersion: "2010-09-09"
-# MediSlot Milestone 2: IAM permissions for CI/CD deployment.
+
 Description: >
   MediSlot IAM deployment permissions managed as customer-managed
   policies to avoid the IAM inline-policy aggregate size limit.
-
 Parameters:
   Environment:
     Type: String
@@ -15,6 +14,10 @@ Parameters:
   GitHubActionsRoleName:
     Type: String
     Default: MediSlotGitHubActionsRole
+
+Conditions:
+  IsDevEnvironment: !Equals [!Ref Environment, dev]
+  IsProdEnvironment: !Equals [!Ref Environment, prod]
 
 Resources:
 
@@ -31,6 +34,11 @@ Resources:
         Statement:
           # CloudFormation deployment permissions for GitHub Actions.
           # Allows deployment of MediSlot stacks for the selected environment.
+          - Sid: AllowCloudFormationListStacks
+            Effect: Allow
+            Action:
+              - cloudformation:ListStacks
+            Resource: "*"
           - Sid: ManageMediSlotCloudFormationStacks
             Effect: Allow
             Action:
@@ -41,12 +49,22 @@ Resources:
               - cloudformation:CreateStack
               - cloudformation:UpdateStack
               - cloudformation:DeleteStack
+              - cloudformation:DescribeStacks
               - cloudformation:DescribeStackEvents
               - cloudformation:DescribeStackResources
               - cloudformation:GetTemplate
               - cloudformation:ContinueUpdateRollback
             Resource:
               - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-${Environment}-*/*
+          - Sid: ManageMediSlotSSMParameterTags
+            Effect: Allow
+            Action:
+              - ssm:PutParameter
+              - ssm:GetParameter
+              - ssm:AddTagsToResource
+              - ssm:RemoveTagsFromResource
+            Resource:
+              - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/*
 
           # Allow CloudFormation to resolve the public latest Amazon Linux 2023 AMI parameter.
           - Sid: ReadAmazonLinuxLatestAmiParameter
@@ -61,6 +79,11 @@ Resources:
           - Sid: ReadAndValidateMediSlotCloudFormation
             Effect: Allow
             Action:
+              - cloudformation:DetectStackDrift
+              - cloudformation:DetectStackResourceDrift
+              - cloudformation:DescribeStackDriftDetectionStatus
+              - cloudformation:DescribeStackResourceDrifts
+              - cloudformation:BatchDescribeTypeConfigurations
               - cloudformation:DescribeStacks
               - cloudformation:ListStacks
               - cloudformation:ValidateTemplate
@@ -192,7 +215,7 @@ Resources:
             Resource:
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:medislot-${Environment}-rds-connection-check
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:medislot-${Environment}-db-migrate
-  # VPC/networking and S3 permissionss
+  # VPC/networking and S3 permissions
   MediSlotGitHubActionsNetworkS3Policy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
@@ -206,6 +229,10 @@ Resources:
           - Sid: ManageMediSlotNetworkResources
             Effect: Allow
             Action:
+              - ec2:CreateNetworkInterface
+              - ec2:DeleteNetworkInterface
+              - ec2:AssignPrivateIpAddresses
+              - ec2:UnassignPrivateIpAddresses
               - ec2:CreateVpc
               - ec2:DeleteVpc
               - ec2:DescribeVpcs
@@ -235,6 +262,7 @@ Resources:
               - ec2:CreateVpcEndpoint
               - ec2:DeleteVpcEndpoints
               - ec2:DescribeVpcEndpoints
+              - ec2:ModifyVpcEndpoint
               - ec2:DescribeVpcEndpointServices
               - ec2:DescribeAvailabilityZones
               - ec2:DescribePrefixLists
@@ -247,10 +275,20 @@ Resources:
               - ec2:DescribeImages
               - ec2:DescribeKeyPairs
               - ec2:DescribeIamInstanceProfileAssociations
+              - ec2:DescribeNetworkInterfaces
             Resource: "*"
             Condition:
               StringEquals:
                 aws:RequestedRegion: !Ref AWS::Region
+          - Sid: AllowModifyMediSlotVpcEndpoints
+            Effect: Allow
+            Action:
+              - ec2:ModifyVpcEndpoint
+            Resource:
+              - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc-endpoint/*
+              - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:route-table/*
+              - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*
+              - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/*
           - Sid: ManageMediSlotDashboardInstanceState
             Effect: Allow
             Action:
@@ -426,7 +464,15 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-
+          - Sid: CreateApiGatewayServiceLinkedRole
+            Effect: Allow
+            Action:
+              - iam:CreateServiceLinkedRole
+            Resource:
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/ops.apigateway.amazonaws.com/AWSServiceRoleForAPIGateway
+            Condition:
+              StringLike:
+                iam:AWSServiceName: ops.apigateway.amazonaws.com
           - Sid: ConfigureApiGatewayCloudWatchAccount
             Effect: Allow
             Action:
@@ -478,6 +524,7 @@ Resources:
 
   ApiGatewayCloudWatchRole:
     Type: AWS::IAM::Role
+    Condition: IsDevEnvironment
     DependsOn:
       - MediSlotGitHubActionsApiGatewayPolicy
     Properties:
@@ -499,6 +546,7 @@ Resources:
 
   ApiGatewayAccount:
     Type: AWS::ApiGateway::Account
+    Condition: IsDevEnvironment
     DependsOn:
       - MediSlotGitHubActionsApiGatewayPolicy
     Properties:
@@ -514,6 +562,14 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
+          - Sid: ManageMediSlotEventSourceMappingTags
+            Effect: Allow
+            Action:
+              - lambda:TagResource
+              - lambda:UntagResource
+              - lambda:ListTags
+            Resource:
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*
           - Sid: ManageMediSlotSnsTopics
             Effect: Allow
             Action:
@@ -524,6 +580,11 @@ Resources:
               - sns:TagResource
               - sns:UntagResource
               - sns:ListTagsForResource
+              - sns:Subscribe
+              - sns:Unsubscribe
+              - sns:GetSubscriptionAttributes
+              - sns:SetSubscriptionAttributes
+              - sns:ListSubscriptionsByTopic
             Resource:
               - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-*
           - Sid: ManageMediSlotSqsQueues
@@ -584,6 +645,345 @@ Resources:
               - lambda:ListEventSourceMappings
             Resource: "*"
 
+  # Observability: CloudWatch dashboard/alarms and CloudFormation drift detection.
+  MediSlotGitHubActionsObservabilityPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub MediSlot-${Environment}-GitHubActionsObservabilityPolicy
+      Roles:
+        - !Ref GitHubActionsRoleName
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ManageMediSlotDashboards
+            Effect: Allow
+            Action: [cloudwatch:PutDashboard, cloudwatch:DeleteDashboards, cloudwatch:GetDashboard]
+            Resource: !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/medislot-${Environment}-*
+          - Sid: ManageMediSlotAlarms
+            Effect: Allow
+            Action: [cloudwatch:PutMetricAlarm, cloudwatch:DeleteAlarms, cloudwatch:TagResource, cloudwatch:UntagResource, cloudwatch:ListTagsForResource]
+            Resource: !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:medislot-${Environment}-*
+          - Sid: DescribeAlarms
+            Effect: Allow
+            Action: [cloudwatch:DescribeAlarms]
+            Resource: "*"   # Describe actions do not support resource-level permissions
+          - Sid: DriftDetectionOnMediSlotStacks
+            Effect: Allow
+            Action: [cloudformation:DetectStackDrift, cloudformation:DescribeStackResourceDrifts, cloudformation:DescribeStackResources]
+            Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-${Environment}-*/*
+          - Sid: ReadDriftStatus
+            Effect: Allow
+            Action: [cloudformation:DescribeStackDriftDetectionStatus]
+            Resource: "*"   # status lookups are by detection id, not by stack
+
+  # Former inline policy: permissions to create/manage the workflow execution policy.
+  AllowCreateMediSlotWorkflowPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub MediSlot-${Environment}-AllowCreateWorkflowPolicy
+      Description: Allows creation and management of MediSlot workflow IAM policies.
+      Roles: [!Ref GitHubActionsRoleName]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: CreateAndManageWorkflowPolicies
+            Effect: Allow
+            Action:
+              - iam:CreatePolicy
+              - iam:GetPolicy
+              - iam:GetPolicyVersion
+              - iam:CreatePolicyVersion
+              - iam:DeletePolicyVersion
+              - iam:SetDefaultPolicyVersion
+              - iam:TagPolicy
+              - iam:UntagPolicy
+              - iam:ListPolicyVersions
+              - iam:ListPolicyTags
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/MediSlot-${Environment}-*Workflow*
+
+  # Former inline policy: CloudFormation bootstrap/deployment permissions.
+  MediSlotBootstrapCloudFormationManagedPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub MediSlot-${Environment}-BootstrapCloudFormation
+      Description: Bootstrap permissions for MediSlot CloudFormation stacks and dependent resources.
+      Roles: [!Ref GitHubActionsRoleName]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: BootstrapMediSlotStacks
+            Effect: Allow
+            Action:
+              - cloudformation:CreateStack
+              - cloudformation:UpdateStack
+              - cloudformation:DeleteStack
+              - cloudformation:CreateChangeSet
+              - cloudformation:ExecuteChangeSet
+              - cloudformation:DeleteChangeSet
+              - cloudformation:DescribeStacks
+              - cloudformation:DescribeStackEvents
+              - cloudformation:DescribeStackResources
+              - cloudformation:GetTemplate
+              - cloudformation:ValidateTemplate
+              - cloudformation:ContinueUpdateRollback
+            Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-${Environment}-*/*
+          - Sid: BootstrapReadAndListCloudFormation
+            Effect: Allow
+            Action:
+              - cloudformation:DescribeStacks
+              - cloudformation:ListStacks
+              - cloudformation:ValidateTemplate
+            Resource: "*"
+          - Sid: BootstrapReadMediSlotParameters
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - ssm:GetParameters
+              - ssm:GetParametersByPath
+              - ssm:DescribeParameters
+            Resource:
+              - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/*
+          - Sid: BootstrapManageMediSlotBuckets
+            Effect: Allow
+            Action:
+              - s3:CreateBucket
+              - s3:DeleteBucket
+              - s3:PutBucketTagging
+              - s3:GetBucketLocation
+              - s3:PutEncryptionConfiguration
+              - s3:PutBucketPublicAccessBlock
+              - s3:PutBucketVersioning
+              - s3:PutBucketPolicy
+              - s3:DeleteBucketPolicy
+              - s3:ListBucket
+              - s3:GetBucketTagging
+              - s3:GetEncryptionConfiguration
+              - s3:GetBucketPublicAccessBlock
+              - s3:GetBucketVersioning
+            Resource: !Sub arn:${AWS::Partition}:s3:::medislot-${Environment}-*
+          - Sid: BootstrapManageMediSlotBucketObjects
+            Effect: Allow
+            Action:
+              - s3:GetObject
+              - s3:PutObject
+              - s3:DeleteObject
+              - s3:AbortMultipartUpload
+            Resource: !Sub arn:${AWS::Partition}:s3:::medislot-${Environment}-*/*
+          - Sid: BootstrapPassMediSlotExecutionRoles
+            Effect: Allow
+            Action: iam:PassRole
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlot-${Environment}-*Role
+            Condition:
+              StringEquals:
+                iam:PassedToService:
+                  - lambda.amazonaws.com
+                  - states.amazonaws.com
+                  - events.amazonaws.com
+                  - ec2.amazonaws.com
+
+  # Former inline policy: CloudFormation read/inspection permissions.
+  MediSlotCloudFormationReadPermissionsManagedPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub MediSlot-${Environment}-CloudFormationReadPermissions
+      Description: Read-only CloudFormation inspection and validation permissions.
+      Roles: [!Ref GitHubActionsRoleName]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ReadCloudFormationResources
+            Effect: Allow
+            Action:
+              - cloudformation:DescribeStacks
+              - cloudformation:ListStacks
+              - cloudformation:DescribeStackEvents
+              - cloudformation:DescribeStackResources
+              - cloudformation:DescribeStackResource
+              - cloudformation:GetTemplate
+              - cloudformation:ValidateTemplate
+              - cloudformation:DescribeChangeSet
+              - cloudformation:ListChangeSets
+              - cloudformation:DetectStackDrift
+              - cloudformation:DetectStackResourceDrift
+              - cloudformation:DescribeStackDriftDetectionStatus
+              - cloudformation:DescribeStackResourceDrifts
+            Resource: "*"
+
+  # Former inline policy: explicit Lambda execution-role pass permissions.
+  MediSlotDevLambdaPassRoleManagedPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub MediSlot-${Environment}-LambdaPassRole
+      Description: Allows GitHub Actions to pass MediSlot Lambda execution roles to Lambda.
+      Roles: [!Ref GitHubActionsRoleName]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: PassMediSlotLambdaExecutionRoles
+            Effect: Allow
+            Action: iam:PassRole
+            Resource:
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlot-${Environment}-AppointmentsRole
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlot-${Environment}-AuthorizerRole
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlot-${Environment}-DbMigrateRole
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlot-${Environment}-DoctorDiscoveryRole
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlot-${Environment}-DoctorProfileRole
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlot-${Environment}-DoctorRegisterRole
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlot-${Environment}-DoctorSlotManagementRole
+            Condition:
+              StringEquals:
+                iam:PassedToService: lambda.amazonaws.com
+
+  # Former inline policy: EventBridge schedule management.
+  MediSlotEventBridgeScheduleManagedPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub MediSlot-${Environment}-EventBridgeSchedulePolicy
+      Description: Manage MediSlot scheduled EventBridge rules and targets.
+      Roles: [!Ref GitHubActionsRoleName]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ManageMediSlotSlotMaterialiserSchedule
+            Effect: Allow
+            Action:
+              - events:PutRule
+              - events:DeleteRule
+              - events:DescribeRule
+              - events:PutTargets
+              - events:RemoveTargets
+              - events:ListTargetsByRule
+              - events:TagResource
+              - events:UntagResource
+              - events:ListTagsForResource
+            Resource: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/medislot-${Environment}-slot-materialiser-schedule
+          - Sid: PassSlotMaterialiserLambdaRoleToEvents
+            Effect: Allow
+            Action: iam:PassRole
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlot-${Environment}-*Role
+            Condition:
+              StringEquals:
+                iam:PassedToService: events.amazonaws.com
+
+  # Former inline policy: production IAM bootstrap. Only grants access in prod.
+  MediSlotProdIamBootstrapManagedPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: IsProdEnvironment
+    Properties:
+      ManagedPolicyName: MediSlot-prod-IamBootstrap
+      Description: Production IAM bootstrap permissions for MediSlot deployment.
+      Roles: [!Ref GitHubActionsRoleName]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: BootstrapProdMediSlotRoles
+            Effect: Allow
+            Action:
+              - iam:CreateRole
+              - iam:DeleteRole
+              - iam:GetRole
+              - iam:UpdateAssumeRolePolicy
+              - iam:TagRole
+              - iam:UntagRole
+              - iam:PutRolePolicy
+              - iam:DeleteRolePolicy
+              - iam:GetRolePolicy
+              - iam:ListRolePolicies
+              - iam:ListAttachedRolePolicies
+              - iam:AttachRolePolicy
+              - iam:DetachRolePolicy
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlot-prod-*
+          - Sid: PassProdMediSlotRoles
+            Effect: Allow
+            Action: iam:PassRole
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlot-prod-*
+            Condition:
+              StringEquals:
+                iam:PassedToService:
+                  - lambda.amazonaws.com
+                  - states.amazonaws.com
+                  - events.amazonaws.com
+                  - ec2.amazonaws.com
+          - Sid: ManageProdApiGatewayLoggingRole
+            Effect: Allow
+            Action:
+              - iam:CreateRole
+              - iam:DeleteRole
+              - iam:GetRole
+              - iam:PutRolePolicy
+              - iam:DeleteRolePolicy
+              - iam:AttachRolePolicy
+              - iam:DetachRolePolicy
+              - iam:PassRole
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlotApiGatewayCloudWatchRole
+
+  # Former inline policy: IAM policy attachment/management for deployment role.
+  MediSlotRolePolicyManagementManagedPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub MediSlot-${Environment}-RolePolicyManagement
+      Description: Manage the MediSlot deployment and API Gateway logging IAM policies.
+      Roles: [!Ref GitHubActionsRoleName]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ManageMediSlotManagedPolicies
+            Effect: Allow
+            Action:
+              - iam:CreatePolicy
+              - iam:DeletePolicy
+              - iam:GetPolicy
+              - iam:GetPolicyVersion
+              - iam:CreatePolicyVersion
+              - iam:DeletePolicyVersion
+              - iam:SetDefaultPolicyVersion
+              - iam:ListPolicyVersions
+              - iam:TagPolicy
+              - iam:UntagPolicy
+              - iam:ListPolicyTags
+              - iam:ListEntitiesForPolicy
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/MediSlot-${Environment}-*
+          - Sid: AttachPoliciesToMediSlotRoles
+            Effect: Allow
+            Action:
+              - iam:AttachRolePolicy
+              - iam:DetachRolePolicy
+            Resource:
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlot-${Environment}-*Role
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlotApiGatewayCloudWatchRole
+          - Sid: ManageApiGatewayCloudWatchRolePolicy
+            Effect: Allow
+            Action:
+              - iam:PutRolePolicy
+              - iam:DeleteRolePolicy
+              - iam:GetRolePolicy
+              - iam:ListRolePolicies
+              - iam:ListAttachedRolePolicies
+              - iam:UpdateAssumeRolePolicy
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/MediSlotApiGatewayCloudWatchRole
+
+  # Former inline policy: instance start/stop. Tag scoping avoids stale instance IDs after account migration.
+  MediSlotTerminateInstancesManagedPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub MediSlot-${Environment}-TerminateInstancesPolicy
+      Description: Start, stop and terminate only tagged MediSlot dashboard EC2 instances.
+      Roles: [!Ref GitHubActionsRoleName]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ManageMediSlotDashboardInstanceLifecycle
+            Effect: Allow
+            Action:
+              - ec2:StartInstances
+              - ec2:StopInstances
+              - ec2:TerminateInstances
+            Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
+            Condition:
+              StringEquals:
+                ec2:ResourceTag/Project: MediSlot
+                ec2:ResourceTag/Name: !Sub medislot-${Environment}-dashboard
+
 Outputs:
   DeploymentRoleName:
     Description: GitHub Actions deployment role receiving the policies.
@@ -608,3 +1008,33 @@ Outputs:
   WorkflowPolicyArn:
     Description: Milestone 6 workflow permissions policy ARN.
     Value: !Ref MediSlotGitHubActionsWorkflowPolicy
+
+  ObservabilityPolicyArn:
+    Description: CloudWatch and drift-detection permissions policy ARN.
+    Value: !Ref MediSlotGitHubActionsObservabilityPolicy
+
+  AllowCreateWorkflowPolicyArn:
+    Description: Workflow IAM policy creation permissions ARN.
+    Value: !Ref AllowCreateMediSlotWorkflowPolicy
+  BootstrapCloudFormationPolicyArn:
+    Description: CloudFormation bootstrap permissions ARN.
+    Value: !Ref MediSlotBootstrapCloudFormationManagedPolicy
+  CloudFormationReadPolicyArn:
+    Description: CloudFormation read permissions ARN.
+    Value: !Ref MediSlotCloudFormationReadPermissionsManagedPolicy
+  LambdaPassRolePolicyArn:
+    Description: Lambda execution role PassRole permissions ARN.
+    Value: !Ref MediSlotDevLambdaPassRoleManagedPolicy
+  EventBridgeSchedulePolicyArn:
+    Description: EventBridge schedule permissions ARN.
+    Value: !Ref MediSlotEventBridgeScheduleManagedPolicy
+  ProdIamBootstrapPolicyArn:
+    Condition: IsProdEnvironment
+    Description: Production IAM bootstrap permissions ARN.
+    Value: !Ref MediSlotProdIamBootstrapManagedPolicy
+  RolePolicyManagementPolicyArn:
+    Description: IAM role and policy management permissions ARN.
+    Value: !Ref MediSlotRolePolicyManagementManagedPolicy
+  TerminateInstancesPolicyArn:
+    Description: Tagged MediSlot dashboard instance lifecycle permissions ARN.
+    Value: !Ref MediSlotTerminateInstancesManagedPolicy

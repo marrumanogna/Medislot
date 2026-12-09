@@ -333,6 +333,8 @@ textarea.input { resize: vertical; min-height: 96px; }
 .slotboard-head { display: flex; align-items: center; gap: 14px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
 
 .avatar { width: 46px; height: 46px; border-radius: 50%; background: var(--teal-wash); color: var(--teal-deep); display: grid; place-items: center; font-weight: 700; flex: none; }
+.avatar { position: relative; overflow: hidden; }
+.avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
 .slotboard-head strong { display: block; font-size: 16px; }
 
@@ -915,8 +917,34 @@ dialog form, dialog .dlg { display: grid; }
 .range-bar .input { width: auto; }
 .slot-day { margin-top: 14px; }
 .slot-day-head { display: flex; justify-content: space-between; margin-bottom: 8px; }
-.slot-pick button { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 92px; }
+.slot-pick button { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 92px; max-width: 150px; }
 .slot-pick button small { font-weight: 500; font-size: 11.5px; color: var(--muted, #667085); }
 .slot-pick button:disabled { opacity: .5; cursor: not-allowed; }
 .slot-pick button:disabled:hover { border-color: var(--line-strong); }
 .slot-pick button[data-full] { background: var(--amber-wash, #fff7e6); border-style: dashed; }
+
+
+/* Appointment details dialog */
+.kv-group h3 { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+
+.kv { display: grid; grid-template-columns: 150px 1fr; gap: 8px 16px; margin: 0; padding: 12px 14px; background: var(--mist); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+
+.kv dt { color: var(--muted); font-size: 13.5px; }
+
+.kv dd { margin: 0; font-weight: 600; word-break: break-word; }
+
+@media (max-width: 480px) { .kv { grid-template-columns: 1fr; gap: 2px; } .kv dd { margin-bottom: 8px; } }
+
+
+/* Fully booked slots */
+.slot-pick button.is-full { border-style: dashed; background: var(--amber-wash); border-color: #e8c98f; }
+
+.slot-pick button.is-full:hover { border-color: var(--amber); }
+
+.slot-pick button.is-full[aria-pressed="true"] { background: var(--amber-wash); border-color: var(--amber); color: var(--amber); }
+
+.slot-pick button small.full-tag { color: var(--amber); font-weight: 700; }
+
+.slot-pick button.is-mine { background: #eef2f6; border-color: var(--line-strong); color: var(--muted); }
+
+.slot-pick button.is-mine[aria-pressed="true"] { border-color: var(--muted); }

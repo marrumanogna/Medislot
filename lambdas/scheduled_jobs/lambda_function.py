@@ -13,7 +13,7 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 
-from common import config, dbconn
+from common import logged, config, dbconn
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -28,16 +28,24 @@ def utcnow():
 
 
 def ssm_int(name):
+    """All four thresholds come from one batched SSM call and are cached for 10 minutes (was 1 call per name per run)."""
     hit = _cache.get(name)
-    if hit and time.time() - hit[0] < 60:
+    if hit and time.time() - hit[0] < 600:
         return hit[1]
+    now, prefix = time.time(), f"/medislot/{ENV}/"
+    found = {}
     try:
         from common import ssm
-        value = int(ssm.get_parameter(Name=f"/medislot/{ENV}/{name}")["Parameter"]["Value"])
+        for p in ssm.get_parameters(Names=[prefix + k for k in DEFAULTS])["Parameters"]:
+            found[p["Name"][len(prefix):]] = p["Value"]
     except Exception:
-        value = DEFAULTS[name]
-    _cache[name] = (time.time(), value)
-    return value
+        pass
+    for k, default in DEFAULTS.items():
+        try:
+            _cache[k] = (now, int(found[k]))
+        except (KeyError, ValueError):
+            _cache[k] = (now, default)
+    return _cache[name][1]
 
 
 def metric(name, value=1, unit="Count"):
@@ -80,24 +88,38 @@ def run_reminders(cur, log, now=None, publisher=publish, hours=None, catchup=Non
     hours = hours or (ssm_int("reminder/first-hours"), ssm_int("reminder/second-hours"))
     catchup = catchup if catchup is not None else ssm_int("reminder/catchup-minutes")
     sent = 0
+    logger.info("Reminder run started: env=%s now=%s hours=%s catchup_minutes=%s", ENV, now.isoformat(), list(hours), catchup)
     for h in hours:
         upper, lower = now + timedelta(hours=h), now + timedelta(hours=h) - timedelta(minutes=catchup)
-        cur.execute("SELECT appointment_id, patient_id, doctor_id, slot_start FROM appointments "
-                    "WHERE status = 'CONFIRMED' AND slot_start > %s AND slot_start <= %s AND slot_start > %s",
+        cur.execute("SELECT a.appointment_id, a.patient_id, a.doctor_id, a.slot_start, "
+                    "dp.full_name AS doctor_name, dp.hospital_name, dp.hospital_address, "
+                    "c.name AS consultation_type, pt.full_name AS patient_name "
+                    "FROM appointments a "
+                    "LEFT JOIN doctor_profiles dp ON dp.user_id = a.doctor_id "
+                    "LEFT JOIN consultation_catalogue c ON c.consultation_type_id = a.consultation_type_id "
+                    "LEFT JOIN patients pt ON pt.patient_id = a.patient_id "
+                    "WHERE a.status = 'CONFIRMED' AND a.slot_start > %s AND a.slot_start <= %s AND a.slot_start > %s",
                     (now, upper, lower))
-        for a in cur.fetchall():
+        due = cur.fetchall()
+        logger.info("Reminder window: hours_before=%s window=(%s, %s] appointments_due=%s", h, lower.isoformat(), upper.isoformat(), len(due))
+        for a in due:
             interval = f"REMINDER_{h}H"
             key = f"{a['appointment_id']}#{interval}"
             if not log.claim(key):
+                logger.info("Reminder skipped (already dispatched): key=%s", key)
                 continue
             try:
                 publisher({"appointment_id": int(a["appointment_id"]), "patient_id": int(a["patient_id"]),
                            "doctor_id": int(a["doctor_id"]), "slot_start": a["slot_start"].isoformat() + "Z",
-                           "hours_before": h, "interval": interval})
+                           "hours_before": h, "interval": interval,
+                           **{k: str(a[k]) for k in ("doctor_name", "patient_name", "consultation_type", "hospital_name", "hospital_address") if a.get(k)}})
             except Exception:
+                logger.exception("Reminder publish failed, dispatch claim released: key=%s", key)
                 log.release(key)
                 raise
+            logger.info("Reminder published: key=%s appointment_id=%s patient_id=%s doctor_id=%s", key, a["appointment_id"], a["patient_id"], a["doctor_id"])
             sent += 1
+    logger.info("Reminder run finished: env=%s sent=%s", ENV, sent)
     return sent
 
 
@@ -107,7 +129,9 @@ def run_no_show(conn, cur, now=None, grace=None):
     cur.execute("SELECT appointment_id, patient_id, fee FROM appointments WHERE status = 'CONFIRMED' AND slot_end < %s",
                 (now - timedelta(minutes=grace),))
     marked = 0
-    for a in cur.fetchall():
+    stale = cur.fetchall()
+    logger.info("No-show sweep started: env=%s grace_minutes=%s stale_confirmed=%s", ENV, grace, len(stale))
+    for a in stale:
         cur.execute("UPDATE appointments SET status = 'NO_SHOW', active_slot_id = NULL "
                     "WHERE appointment_id = %s AND status = 'CONFIRMED'", (a["appointment_id"],))
         if cur.rowcount == 1:
@@ -115,16 +139,22 @@ def run_no_show(conn, cur, now=None, grace=None):
                         "VALUES (%s, %s, %s, 0, 0, 'NO_SHOW', 'Patient did not attend')",
                         (a["appointment_id"], a["patient_id"], a["fee"]))
             marked += 1
+            logger.info("Appointment marked NO_SHOW: appointment_id=%s patient_id=%s", a["appointment_id"], a["patient_id"])
+        else:
+            logger.info("No-show skipped (status changed meanwhile): appointment_id=%s", a["appointment_id"])
     conn.commit()
-    cur.execute("SELECT SUM(status = 'NO_SHOW') AS ns, SUM(status IN ('NO_SHOW', 'COMPLETED')) AS done FROM appointments")
-    row = cur.fetchone() or {}
-    if row.get("done"):
-        metric("NoShowRate", round(100.0 * float(row["ns"] or 0) / float(row["done"]), 2), "Percent")
+    logger.info("No-show sweep finished: env=%s marked=%s", ENV, marked)
+    if marked:  # the table-wide rate can only change when something was marked, so skip the aggregate on empty runs
+        cur.execute("SELECT SUM(status = 'NO_SHOW') AS ns, SUM(status IN ('NO_SHOW', 'COMPLETED')) AS done FROM appointments")
+        row = cur.fetchone() or {}
+        if row.get("done"):
+            metric("NoShowRate", round(100.0 * float(row["ns"] or 0) / float(row["done"]), 2), "Percent")
     return marked
 
 
 def handler(event, context):
     action = (event or {}).get("action")
+    logger.info("Scheduled job invoked: env=%s action=%s", ENV, action)
     conn = dbconn(config())
     try:
         cur = conn.cursor()
@@ -132,6 +162,11 @@ def handler(event, context):
             return {"reminders_sent": run_reminders(cur, DispatchLog())}
         if action == "no_show":
             return {"no_show_marked": run_no_show(conn, cur)}
+        logger.error("Unknown scheduled job action: %r", action)
         raise ValueError(f"Unknown action {action!r}")
     finally:
         conn.close()
+        logger.info("Scheduled job finished: action=%s database connection closed", action)
+
+
+handler = logged(handler)

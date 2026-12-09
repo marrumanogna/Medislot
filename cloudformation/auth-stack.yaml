@@ -1,6 +1,18 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: MediSlot custom authentication API, JWT authorizer, least-privilege per-function roles.
 Parameters:
+  PatientNotificationEmail:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
+    ConstraintDescription: Must be empty or a valid e-mail address.
+    Description: Address subscribed to the patient notification topic (GitHub secret NOTIFY_PATIENT_EMAIL). Empty = no subscription.
+  DoctorNotificationEmail:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
+    ConstraintDescription: Must be empty or a valid e-mail address.
+    Description: Address subscribed to the doctor notification topic (GitHub secret NOTIFY_DOCTOR_EMAIL). Empty = no subscription.
   Environment:
     Type: String
     Default: dev
@@ -8,6 +20,10 @@ Parameters:
   ArtifactBucket: {Type: String}
   ArtifactPrefix: {Type: String}
   DoctorPhotosBucketName: {Type: String}
+
+Conditions:
+  HasPatientEmail: !Not [!Equals [!Ref PatientNotificationEmail, '']]
+  HasDoctorEmail: !Not [!Equals [!Ref DoctorNotificationEmail, '']]
 
 Resources:
   LambdaExecutionBasePolicy:
@@ -25,8 +41,11 @@ Resources:
             Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/medislot-${Environment}-*:*'
           - Effect: Allow
             Action: [ec2:CreateNetworkInterface, ec2:DescribeNetworkInterfaces, ec2:DeleteNetworkInterface, ec2:AssignPrivateIpAddresses, ec2:UnassignPrivateIpAddresses]
-            Resource: '*'
-            
+            Resource: '*'            # ENI actions cannot be scoped to a resource ARN (VPC Lambdas)
+          - Effect: Allow
+            Action: [xray:PutTraceSegments, xray:PutTelemetryRecords]
+            Resource: '*'            # X-Ray write actions do not support resource-level permissions
+
   RegisterRole:
     Type: AWS::IAM::Role
     Properties:
@@ -39,7 +58,7 @@ Resources:
             Version: '2012-10-17'
             Statement:
               - {Effect: Allow, Action: [ssm:GetParameter], Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/*'}
-              - {Effect: Allow, Action: [kms:Decrypt], Resource: '*'}
+              - {Effect: Allow, Action: [kms:Decrypt], Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*', Condition: {StringEquals: {'kms:ViaService': !Sub 'ssm.${AWS::Region}.amazonaws.com'}}}
 
   DoctorRegisterRole:
     Type: AWS::IAM::Role
@@ -53,7 +72,7 @@ Resources:
             Version: '2012-10-17'
             Statement:
               - {Effect: Allow, Action: [ssm:GetParameter], Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/*'}
-              - {Effect: Allow, Action: [kms:Decrypt], Resource: '*'}
+              - {Effect: Allow, Action: [kms:Decrypt], Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*', Condition: {StringEquals: {'kms:ViaService': !Sub 'ssm.${AWS::Region}.amazonaws.com'}}}
   LoginRole:
     Type: AWS::IAM::Role
     Properties:
@@ -67,7 +86,7 @@ Resources:
             Statement:
               - {Effect: Allow, Action: [ssm:GetParameter], Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/*'}
               - {Effect: Allow, Action: [dynamodb:GetItem, dynamodb:PutItem], Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/MediSlot-${Environment}-AuthTokens'}
-              - {Effect: Allow, Action: [kms:Decrypt], Resource: '*'}
+              - {Effect: Allow, Action: [kms:Decrypt], Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*', Condition: {StringEquals: {'kms:ViaService': !Sub 'ssm.${AWS::Region}.amazonaws.com'}}}
   RefreshRole:
     Type: AWS::IAM::Role
     Properties:
@@ -81,7 +100,7 @@ Resources:
             Statement:
               - {Effect: Allow, Action: [ssm:GetParameter], Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/*'}
               - {Effect: Allow, Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem], Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/MediSlot-${Environment}-AuthTokens'}
-              - {Effect: Allow, Action: [kms:Decrypt], Resource: '*'}
+              - {Effect: Allow, Action: [kms:Decrypt], Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*', Condition: {StringEquals: {'kms:ViaService': !Sub 'ssm.${AWS::Region}.amazonaws.com'}}}
   LogoutRole:
     Type: AWS::IAM::Role
     Properties:
@@ -95,7 +114,7 @@ Resources:
             Statement:
               - {Effect: Allow, Action: [ssm:GetParameter], Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/*'}
               - {Effect: Allow, Action: [dynamodb:PutItem, dynamodb:UpdateItem], Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/MediSlot-${Environment}-AuthTokens'}
-              - {Effect: Allow, Action: [kms:Decrypt], Resource: '*'}
+              - {Effect: Allow, Action: [kms:Decrypt], Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*', Condition: {StringEquals: {'kms:ViaService': !Sub 'ssm.${AWS::Region}.amazonaws.com'}}}
   AuthorizerRole:
     Type: AWS::IAM::Role
     Properties:
@@ -109,12 +128,13 @@ Resources:
             Statement:
               - {Effect: Allow, Action: [ssm:GetParameter], Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/auth/jwt-secret'}
               - {Effect: Allow, Action: [dynamodb:GetItem], Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/MediSlot-${Environment}-AuthTokens'}
-              - {Effect: Allow, Action: [kms:Decrypt], Resource: '*'}
+              - {Effect: Allow, Action: [kms:Decrypt], Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*', Condition: {StringEquals: {'kms:ViaService': !Sub 'ssm.${AWS::Region}.amazonaws.com'}}}
 
   RegisterFunction:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-register'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt RegisterRole.Arn
@@ -132,6 +152,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-register-doctor'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt DoctorRegisterRole.Arn
@@ -148,6 +169,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-login'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt LoginRole.Arn
@@ -164,6 +186,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-refresh'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt RefreshRole.Arn
@@ -180,6 +203,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-logout'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt LogoutRole.Arn
@@ -196,6 +220,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-authorizer'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt AuthorizerRole.Arn
@@ -235,7 +260,8 @@ Resources:
               - Effect: Allow
                 Action:
                   - kms:Decrypt
-                Resource: '*'
+                Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+                Condition: {StringEquals: {'kms:ViaService': !Sub 'ssm.${AWS::Region}.amazonaws.com'}}
 
   DoctorProfileRole:
     Type: AWS::IAM::Role
@@ -265,7 +291,8 @@ Resources:
               - Effect: Allow
                 Action:
                   - kms:Decrypt
-                Resource: '*'
+                Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+                Condition: {StringEquals: {'kms:ViaService': !Sub 'ssm.${AWS::Region}.amazonaws.com'}}
 
               - Effect: Allow
                 Action:
@@ -285,11 +312,12 @@ Resources:
             Version: '2012-10-17'
             Statement:
               - {Effect: Allow, Action: [ssm:GetParameter], Resource: [!Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/db/*', !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/auth/jwt-secret']}
-              - {Effect: Allow, Action: [kms:Decrypt], Resource: '*'}
+              - {Effect: Allow, Action: [kms:Decrypt], Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*', Condition: {StringEquals: {'kms:ViaService': !Sub 'ssm.${AWS::Region}.amazonaws.com'}}}
   RdsConnectionCheckFunction:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-rds-connection-check'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt RdsCheckRole.Arn
@@ -306,6 +334,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-doctor-profile'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt DoctorProfileRole.Arn
@@ -331,6 +360,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-consultation-types'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt DoctorProfileRole.Arn
@@ -356,6 +386,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-availability-patterns'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt DoctorProfileRole.Arn
@@ -380,6 +411,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-blackout-dates'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt DoctorProfileRole.Arn
@@ -404,6 +436,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-slot-materialiser'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt DoctorProfileRole.Arn
@@ -428,6 +461,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-doctor-schedule'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt DoctorProfileRole.Arn
@@ -452,6 +486,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-doctor-slot-management'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt DoctorSlotManagementRole.Arn
@@ -502,7 +537,8 @@ Resources:
               - Effect: Allow
                 Action:
                   - kms:Decrypt
-                Resource: '*'
+                Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+                Condition: {StringEquals: {'kms:ViaService': !Sub 'ssm.${AWS::Region}.amazonaws.com'}}
 
   DoctorDiscoveryRole:
     Type: AWS::IAM::Role
@@ -532,7 +568,8 @@ Resources:
               - Effect: Allow
                 Action:
                   - kms:Decrypt
-                Resource: '*'
+                Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+                Condition: {StringEquals: {'kms:ViaService': !Sub 'ssm.${AWS::Region}.amazonaws.com'}}
               - Effect: Allow
                 Action:
                   - s3:GetObject
@@ -566,12 +603,14 @@ Resources:
               - Effect: Allow
                 Action:
                   - kms:Decrypt
-                Resource: '*'
+                Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+                Condition: {StringEquals: {'kms:ViaService': !Sub 'ssm.${AWS::Region}.amazonaws.com'}}
 
   PatientProfileFunction:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-patient-profile'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt PatientProfileRole.Arn
@@ -597,6 +636,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-doctor-discovery'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt DoctorDiscoveryRole.Arn
@@ -623,6 +663,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-db-migrate'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt DbMigrateRole.Arn
@@ -673,7 +714,8 @@ Resources:
                   - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/testing/*'
               - Effect: Allow
                 Action: [kms:Decrypt]
-                Resource: '*'
+                Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+                Condition: {StringEquals: {'kms:ViaService': !Sub 'ssm.${AWS::Region}.amazonaws.com'}}
               # Optimistic concurrency on the slot record and the idempotency store.
               - Effect: Allow
                 Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
@@ -694,6 +736,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-appointments'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt AppointmentsRole.Arn
@@ -726,6 +769,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-protected-test'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: index.handler
       Role: !GetAtt ProtectedFunctionRole.Arn
@@ -1579,6 +1623,18 @@ Resources:
       RestApiId: !Ref RestApi
       ParentId: !Ref DoctorResource
       PathPart: 'appointments'
+  DoctorAppointmentIdResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref RestApi
+      ParentId: !Ref DoctorAppointmentsResource
+      PathPart: '{appointment_id}'
+  DoctorAppointmentOutcomeResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref RestApi
+      ParentId: !Ref DoctorAppointmentIdResource
+      PathPart: 'outcome'
   DoctorSlotCancelResource:
     Type: AWS::ApiGateway::Resource
     Properties:
@@ -1669,6 +1725,18 @@ Resources:
         Type: AWS_PROXY
         IntegrationHttpMethod: POST
         Uri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${AppointmentsFunction.Arn}/invocations'
+  DoctorAppointmentOutcomePostMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref DoctorAppointmentOutcomeResource
+      HttpMethod: POST
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref ApiAuthorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${AppointmentsFunction.Arn}/invocations'
   AppointmentsInvokePermission:
     Type: AWS::Lambda::Permission
     Properties:
@@ -1683,6 +1751,15 @@ Resources:
   DoctorNotificationsTopic:
     Type: AWS::SNS::Topic
     Properties: {TopicName: !Sub 'medislot-${Environment}-doctor-notifications'}
+
+  PatientEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasPatientEmail
+    Properties: {TopicArn: !Ref PatientNotificationsTopic, Protocol: email, Endpoint: !Ref PatientNotificationEmail}
+  DoctorEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasDoctorEmail
+    Properties: {TopicArn: !Ref DoctorNotificationsTopic, Protocol: email, Endpoint: !Ref DoctorNotificationEmail}
 
   NotificationDLQ:
     Type: AWS::SQS::Queue
@@ -1756,7 +1833,8 @@ Resources:
                   - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/booking/*'
               - Effect: Allow
                 Action: [kms:Decrypt]
-                Resource: '*'
+                Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+                Condition: {StringEquals: {'kms:ViaService': !Sub 'ssm.${AWS::Region}.amazonaws.com'}}
               - Effect: Allow
                 Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:Query]
                 Resource:
@@ -1803,7 +1881,7 @@ Resources:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
-                Action: [ssm:GetParameter]
+                Action: [ssm:GetParameter, ssm:GetParameters]
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/db/*'
                   - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/auth/jwt-secret'
@@ -1811,7 +1889,8 @@ Resources:
                   - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/noshow/*'
               - Effect: Allow
                 Action: [kms:Decrypt]
-                Resource: '*'
+                Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+                Condition: {StringEquals: {'kms:ViaService': !Sub 'ssm.${AWS::Region}.amazonaws.com'}}
               - Effect: Allow
                 Action: [dynamodb:PutItem, dynamodb:DeleteItem]
                 Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/MediSlot-${Environment}-NotificationLog'
@@ -1831,10 +1910,18 @@ Resources:
               - Effect: Allow
                 Action: [lambda:InvokeFunction]
                 Resource: !GetAtt AppointmentsFunction.Arn
+        - PolicyName: RescheduleXRay
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [xray:PutTraceSegments, xray:PutTelemetryRecords, xray:GetSamplingRules, xray:GetSamplingTargets]
+                Resource: '*'        # X-Ray actions do not support resource-level permissions
   WaitlistFunction:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-waitlist'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt WaitlistRole.Arn
@@ -1860,6 +1947,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-notifications'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt NotificationsRole.Arn
@@ -1877,6 +1965,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'medislot-${Environment}-scheduled-jobs'
+      TracingConfig: {Mode: Active}   # X-Ray
       Runtime: python3.12
       Handler: lambda_function.handler
       Role: !GetAtt ScheduledJobsRole.Arn
@@ -1969,6 +2058,7 @@ Resources:
     Properties:
       StateMachineName: !Sub 'medislot-${Environment}-reschedule'
       StateMachineType: STANDARD
+      TracingConfiguration: {Enabled: true}   # X-Ray
       RoleArn: !GetAtt RescheduleStateMachineRole.Arn
       Definition:
         Comment: Reschedule saga - claim target, move appointment, release original, compensate on failure.
@@ -2236,6 +2326,7 @@ Resources:
       - PatientRefundsGetMethod
       - DoctorAppointmentsGetMethod
       - DoctorSlotCancelPostMethod
+      - DoctorAppointmentOutcomePostMethod
       - AppointmentIdPatchMethod
       - SlotWaitlistPostMethod
       - SlotWaitlistDeleteMethod
@@ -2250,6 +2341,7 @@ Resources:
       RestApiId: !Ref RestApi
       DeploymentId: !Ref ApiDeploymentM6
       StageName: !Ref Environment
+      TracingEnabled: true   # X-Ray
       MethodSettings:
         - ResourcePath: '/*'
           HttpMethod: '*'

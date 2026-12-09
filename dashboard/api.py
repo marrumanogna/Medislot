@@ -1,21 +1,13 @@
-
-"""Thin server-side client for the MediSlot API Gateway.
-
-The browser never talks to API Gateway directly.
-Every call is made from Flask using tokens held in the server-side session.
-"""
-
 import logging
 import os
 import threading
 import time
 
 import requests
-
+#gets the API Gateway URL from environment variables
 API_BASE_URL = os.environ["API_BASE_URL"].rstrip("/")
 TIMEOUT = 15
 
-# Configure logging to display errors in the Flask terminal.
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -56,7 +48,7 @@ def raw(method, path, *, json=None, params=None, token=None, headers=None):
     hdrs = {"Accept": "application/json"}
 
     if token:
-        hdrs["Authorization"] = f"Bearer {token}"
+        hdrs["Authorization"] = "Bearer " + token
 
     if headers:
         hdrs.update(headers)
@@ -95,14 +87,14 @@ def raw(method, path, *, json=None, params=None, token=None, headers=None):
 
     return _parse(resp)
 
-
+#stores tokens in serverside flask session
 def store_tokens(session, data):
     session["access_token"] = data["accessToken"]
 
     if data.get("refreshToken"):
         session["refresh_token"] = data["refreshToken"]
 
-
+#refreshes the access token when it expires.
 def _refresh(session):
     old = session.get("refresh_token")
 
@@ -136,7 +128,7 @@ def _refresh(session):
 
         return True
 
-
+#Automatically attempts token refresh if the access token expires.
 def call(session, method, path, *, json=None, params=None, headers=None):
     """Authenticated API call, refreshing once if access token expires."""
 

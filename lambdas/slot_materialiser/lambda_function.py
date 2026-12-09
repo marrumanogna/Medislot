@@ -1,5 +1,4 @@
-﻿
-import json
+﻿import json
 import logging
 from collections import defaultdict
 from datetime import datetime, time, timedelta, timezone
@@ -50,6 +49,8 @@ def utc_to_ist(utc_dt):
         .astimezone(IST)
         .replace(tzinfo=None)
     )
+
+
 def localize_slot(local_dt, tz):
     """
     Convert a local datetime to UTC-naive.
@@ -75,6 +76,7 @@ def localize_slot(local_dt, tz):
         return None
 
     return min(valid_utc_times)
+
 
 def intervals_overlap(start1, end1, start2, end2):
     """Return True when two time intervals overlap."""
@@ -102,6 +104,7 @@ def handler(event, context):
         # EventBridge execution processes all doctors.
         # API Gateway execution processes only the authenticated doctor.
         doctor_id_filter = None
+        fill_gaps = False
 
         if request_context:
             role = str(authorizer.get("role") or "").upper()
@@ -138,11 +141,18 @@ def handler(event, context):
             days_ahead = int(body.get("days_ahead", 14))
         else:
             days_ahead = int(event.get("days_ahead", 30))
+            fill_gaps = bool(event.get("fill_gaps"))
+            if event.get("doctor_id") is not None:
+                doctor_id_filter = int(event["doctor_id"])
 
         if not 1 <= days_ahead <= 90:
             return response(400, {
                 "message": "days_ahead must be between 1 and 90"
             })
+
+        # Doctor-triggered runs (and fill_gaps runs) rebuild drafts;
+        # the scheduled run only preserves existing schedules.
+        rebuild = bool(request_context) or fill_gaps
 
         now_ist = datetime.now(IST)
         today = now_ist.date()
@@ -167,6 +177,35 @@ def handler(event, context):
         skipped_lock = 0
 
         with conn.cursor() as cur:
+
+            if rebuild:
+                # Remove old DRAFT slots that haven't ended yet, so the new
+                # hours replace them. Booked and published slots are never
+                # touched.
+                cur.execute(
+                    """
+                    DELETE FROM appointment_slots
+                    WHERE status = 'DRAFT'
+                      AND slot_end > %s
+                      AND slot_start < %s
+                      AND (%s IS NULL OR doctor_id = %s)
+                    """,
+                    (
+                        ist_to_utc(current_ist),
+                        ist_to_utc(
+                            datetime.combine(
+                                end_date + timedelta(days=1),
+                                time.min
+                            )
+                        ),
+                        doctor_id_filter,
+                        doctor_id_filter
+                    )
+                )
+                logger.info(
+                    "Old draft slots removed for rebuild: %s",
+                    cur.rowcount
+                )
 
             # -------------------------------------------------
             # 1. Fetch active doctor availability patterns
@@ -378,20 +417,20 @@ def handler(event, context):
                         # -------------------------------------------------
                         # 7. Preserve existing schedules.
                         #
-                        # If any slot already exists for this doctor/date,
-                        # do not generate more slots for that date.
-                        # This protects manually edited draft slots and
-                        # already published/booked slots.
+                        # Scheduled runs skip a date that already has any
+                        # slot. Doctor-triggered runs (rebuild) lay the new
+                        # hours around the slots that were kept (booked or
+                        # published).
                         # -------------------------------------------------
 
                         cur.execute(
                             """
-                            SELECT slot_id
+                            SELECT slot_id, slot_start, slot_end
                             FROM appointment_slots
                             WHERE doctor_id = %s
                               AND slot_start < %s
                               AND slot_end > %s
-                            LIMIT 1
+                            ORDER BY slot_start
                             """,
                             (
                                 doctor_id,
@@ -400,7 +439,9 @@ def handler(event, context):
                             )
                         )
 
-                        if cur.fetchone():
+                        existing = cur.fetchall() or []
+
+                        if existing and not rebuild:
 
                             skipped_existing_schedule += 1
 
@@ -414,9 +455,17 @@ def handler(event, context):
                             current_date += timedelta(days=1)
                             continue
 
-                        # No slots exist for this doctor/date.
-                        occupied = []
-                        display_order = 1
+                        # Rebuild mode: slots that were kept (booked / with
+                        # patients) stay exactly where they are and the new
+                        # hours are laid out around them.
+                        occupied = sorted(
+                            (
+                                utc_to_ist(r["slot_start"]),
+                                utc_to_ist(r["slot_end"])
+                            )
+                            for r in existing
+                        )
+                        display_order = len(existing) + 1
                         type_index = 0
                         day_created = 0
 
