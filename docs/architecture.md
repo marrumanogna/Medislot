@@ -1,23 +1,4 @@
-# Architecture
 
-```mermaid
-flowchart LR
-  Browser --> Dash["Dashboard (Flask on EC2)"]
-  Dash -->|JWT attached server-side| APIGW["API Gateway + Lambda authorizer"]
-  APIGW --> L["Lambda functions (in VPC)"]
-  L --> RDS[("RDS MySQL: system of record")]
-  L --> DDB[("DynamoDB: seats, offers, tokens, dispatch log")]
-  L -->|start execution| SFN["Step Functions: reschedule saga"]
-  SFN --> L
-  L -->|events| EB["EventBridge"]
-  EB --> SQS["SQS queues + DLQs"]
-  SQS --> N["Notifications / Waitlist Lambdas"]
-  N --> SNS["SNS topics: patient, doctor"]
-  Sched["EventBridge schedules"] --> J["Scheduled Lambdas: slots, reminders, no-show, offer expiry"]
-  J --> L
-  L -.traces.-> XR["X-Ray"]
-  L -.metrics and logs.-> CW["CloudWatch dashboard + alarms -> SNS alarm topic"]
-```
 
 ## Four flows to explain
 1. **Booking.** Patient calls `POST /appointments` with an `Idempotency-Key`. A DynamoDB conditional update takes a seat only while `booked_count < capacity`; then the appointment row is written to RDS and `AppointmentBooked` is published.
